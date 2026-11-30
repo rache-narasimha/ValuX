@@ -17,7 +17,10 @@
       </svg>
     </span>`;
   }
-  const poweredBy = `<div class="powered-by"><span>Powered by</span><button type="button" class="valux-brand" title="Website coming soon" aria-label="ValuX — website coming soon"><span class="valux-wordmark">Valu<span>X</span></span><img class="valux-footer-logo" src="${images}valux-monogram.png" alt="" /></button></div>`;
+  const isLocalHost = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
+    || /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(window.location.hostname);
+  const websiteHref = isLocalHost ? "/valux" : "https://valuxtech.com";
+  const poweredBy = `<div class="powered-by"><span>Powered by</span><a class="valux-brand" href="${websiteHref}" target="_blank" rel="noopener noreferrer" title="ValuX platform" aria-label="ValuX platform"><span class="valux-wordmark">Valu<span>X</span></span><img class="valux-footer-logo" src="${images}valux-monogram.png" alt="" /></a></div>`;
 
   const icons = {
     dashboard: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 10v10h13V10M9 20v-6h6v6"/></svg>',

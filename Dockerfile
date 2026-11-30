@@ -89,9 +89,15 @@ COPY frontend /app/frontend
 COPY --from=frontend-build /assets/built /app/frontend/assets/built
 COPY resources /app/resources
 
+RUN groupadd --system --gid 10001 valux \
+    && useradd --system --uid 10001 --gid valux --create-home --home-dir /home/valux --shell /usr/sbin/nologin valux \
+    && mkdir -p /app/outputs/generated_reports \
+    && chown -R valux:valux /app/outputs /home/valux
+
 ARG VALUX_SOURCE_FINGERPRINT
 LABEL org.opencontainers.image.title="ValuX Property Reports" \
     io.valux.source-fingerprint="${VALUX_SOURCE_FINGERPRINT}"
 
+USER valux
 EXPOSE 4173
 CMD ["python", "-m", "backend.server"]

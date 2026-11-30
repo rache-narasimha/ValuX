@@ -10,5 +10,6 @@ development-credentials.txt
 **/*.pyc
 **/node_modules
 frontend/assets/built
+frontend/pages/prototype.html
 **/.DS_Store
 **/~$*.xlsx

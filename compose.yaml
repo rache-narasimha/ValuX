@@ -29,6 +29,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: "${VALUX_RUNTIME_IMAGE:-valux-app:git-18b07e8}"
     working_dir: /app
     command: ["python", "-m", "backend.app.migrations"]
     environment:
@@ -46,6 +47,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: "${VALUX_RUNTIME_IMAGE:-valux-app:git-18b07e8}"
     ports:
       - "4180:4173"
     working_dir: /app
@@ -59,6 +61,14 @@ services:
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       SESSION_IDLE_MINUTES: "${SESSION_IDLE_MINUTES:-60}"
       SESSION_ABSOLUTE_HOURS: "${SESSION_ABSOLUTE_HOURS:-24}"
+      # Website enquiries use their own SMTP configuration. Local mail stays in Mailpit.
+      WEBSITE_ENQUIRY_ORIGINS: "${WEBSITE_ENQUIRY_ORIGINS:-http://localhost:4180,http://127.0.0.1:4180}"
+      WEBSITE_ENQUIRY_SMTP_HOST: "${WEBSITE_ENQUIRY_SMTP_HOST:-mailpit}"
+      WEBSITE_ENQUIRY_SMTP_PORT: "${WEBSITE_ENQUIRY_SMTP_PORT:-1025}"
+      WEBSITE_ENQUIRY_SMTP_TLS: "${WEBSITE_ENQUIRY_SMTP_TLS:-false}"
+      WEBSITE_ENQUIRY_SMTP_USERNAME: "${WEBSITE_ENQUIRY_SMTP_USERNAME:-}"
+      WEBSITE_ENQUIRY_SMTP_PASSWORD: "${WEBSITE_ENQUIRY_SMTP_PASSWORD:-}"
+      WEBSITE_ENQUIRY_FROM: "${WEBSITE_ENQUIRY_FROM:-Website Enquiries <enquiries@valux.local>}"
       EMAIL_MODE: "${EMAIL_MODE:-mailpit}"
       SMTP_HOST: "${SMTP_HOST:-mailpit}"
       SMTP_PORT: "${SMTP_PORT:-1025}"

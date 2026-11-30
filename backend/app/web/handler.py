@@ -44,6 +44,7 @@ from ..valuation.schemas import agricultural_schema_payload, schema_payload, val
 from ..workflow import routes as workflow_routes
 from ..workflow import service as workflow_service
 from ..whatsapp import outbox as whatsapp_outbox, webhook as whatsapp_webhook
+from . import website_enquiries
 from .browser_security import response_headers, trusted_inline_script
 
 
@@ -52,6 +53,8 @@ ASSET_RELEASE = os.environ.get("K_REVISION", "")
 ASSET_RELEASE_PREFIX = "/assets/_release/"
 LOGGER = logging.getLogger(__name__)
 PRIVACY_PAGE = PAGES_DIR / "privacy.html"
+VALUX_PAGE = PAGES_DIR / "valux.html"
+SLN_PAGE = PAGES_DIR / "sln.html"
 
 
 def valuation_schema_script(kind: str) -> bytes:
@@ -284,8 +287,14 @@ class Handler:
     def do_GET(self):
         path = urlparse(self.path).path
         try:
-            if path == "/privacy":
+            if path in {"/privacy", "/privacy/"}:
                 self.send_file(PRIVACY_PAGE)
+                return
+            if path in {"/valux", "/valux/"}:
+                self.send_file(VALUX_PAGE)
+                return
+            if path in {"/sln", "/sln/"}:
+                self.send_file(SLN_PAGE)
                 return
             if path == whatsapp_webhook.PATH:
                 whatsapp_webhook.verify_callback(self)
@@ -447,6 +456,8 @@ class Handler:
 
     def do_POST(self):
         request_path = urlparse(self.path).path
+        if website_enquiries.handle_post(self, request_path):
+            return
         if request_path == whatsapp_webhook.PATH:
             whatsapp_webhook.receive_callback(self)
             return
