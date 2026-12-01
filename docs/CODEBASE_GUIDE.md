@@ -71,7 +71,8 @@ Browser page
 
 FastAPI / Uvicorn
   ├─ auth/                     users, sessions, MFA, email, migration and CLI
-  ├─ workflow/                 authoritative assignments, transitions and payments
+  ├─ workflow/                 authoritative assignments, transitions, payments and digest
+  ├─ ops/                      PostgreSQL + R2 off-region backup and verification CLI
   ├─ reference/                durable institution directory
   ├─ reports/                  task drafts, artifacts, snapshots and local files
   ├─ persistence/              app-schema migrations and grants
@@ -175,7 +176,12 @@ than by HTTP endpoint:
   filtering, task template-download records and linked-estimation correction cascades.
   Dependant source tags join the current parent method; immutable cost snapshots
   advance only through the explicit reopen/finalize/review correction workflow.
-  `workflow/routes.py` is its authenticated HTTP adapter.
+  `workflow/routes.py` is its authenticated HTTP adapter, and `workflow/digest.py`
+  runs the idempotent daily management follow-up email digest (`08:00 AM IST`, Mon–Sat).
+- `ops/backup.py`: automated `pg_dump -Fc` PostgreSQL backup with SHA-256 checksum
+  verification, R2 off-region media sync, retention pruning, and `--verify-latest`
+  integrity checks. Its `--restore` command restores into an empty drill database and checks
+  encrypted credentials and backup media hashes. The backup job sends alert emails to `OPS_ALERT_TO` / `WORKFLOW_DIGEST_TO` on failure.
 - `whatsapp/`: verified contacts, consent, bounded number verification, assignment
   outbox, provider API and signed callbacks. A private scheduled worker sends
   queued messages separately from the task transaction.

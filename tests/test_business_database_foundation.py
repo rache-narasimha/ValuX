@@ -21,6 +21,7 @@ EXPECTED_APP_TABLES = {
     "whatsapp_challenges",
     "whatsapp_contacts",
     "whatsapp_outbox",
+    "workflow_digest_runs",
 }
 
 EXPECTED_INDEXES = {

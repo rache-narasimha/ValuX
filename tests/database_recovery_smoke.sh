@@ -11,7 +11,7 @@ docker compose exec -T postgres sh -ceu '
   trap cleanup EXIT INT TERM
   pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f "$backup_file"
   createdb -U "$POSTGRES_USER" "$restore_db"
-  pg_restore -U "$POSTGRES_USER" -d "$restore_db" --no-owner --no-privileges "$backup_file"
+  pg_restore --single-transaction --exit-on-error -U "$POSTGRES_USER" -d "$restore_db" --no-owner --no-privileges "$backup_file"
   auth_count=$(psql -U "$POSTGRES_USER" -d "$restore_db" -Atqc "SELECT COUNT(*) FROM auth.schema_migrations")
   app_count=$(psql -U "$POSTGRES_USER" -d "$restore_db" -Atqc "SELECT COUNT(*) FROM app.schema_migrations")
   test "$auth_count" -gt 0

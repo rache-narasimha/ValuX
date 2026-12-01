@@ -896,7 +896,11 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   and the current assignee; newly created Unassigned tasks to all active users.
   Repeated/no-op updates and ordinary work notes do not create notifications.
 - Notification polling runs only on visible pages, approximately every 30 seconds.
-  These are in-app notifications, without browser push, sound or notification emails.
+  These are in-app notifications, without browser push or sound. Management
+  receives one scheduled daily morning follow-up email digest (tasks due today
+  or overdue, On-Hold tasks > 3 days, and pending/overdue fee payments) sent
+  from `no-reply@valuxtech.com` to the configured `WORKFLOW_DIGEST_TO`
+  recipient; employees do not receive financial/payment digest emails.
 - When the WhatsApp verification requirement is enabled, new and existing CEO
   and Employee accounts verify one WhatsApp number before accessing the
   workspace. The verification code is solely for that number. Password and

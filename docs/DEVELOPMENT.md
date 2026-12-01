@@ -82,7 +82,8 @@ The default Compose project is `valux`. Before changing the project name on an
 existing installation, record the current project name, database volume and
 generated-report directory. Stop the original application before taking the
 final PostgreSQL dump and report-file backup. Restore into the replacement
-database with `pg_restore --no-owner --no-privileges --exit-on-error`, and run
+database using client tools that match its PostgreSQL major version. For an R2
+backup, use the automated restore drill below. Run
 `db-migrate` with the replacement owner and application role settings to
 recreate the grants. Keep the authentication encryption key and recovery pepper
 with the database backup in restricted storage.
@@ -350,3 +351,49 @@ Disable mandatory verification using the WhatsApp-capable revision before
 rolling back to a revision predating enrollment. This allows any activation
 in progress to finish when the user returns. Pause the worker before turning
 off the live provider.
+
+### Scheduled follow-up digest & automated backups
+
+Both operational jobs execute directly from the pinned Python application image
+rather than host-only shell scripts so Cloud Run Jobs and local containers run
+identical validated code:
+
+- **Morning follow-up digest** (`python -m backend.app.workflow.digest --once`):
+  collects active tasks due today or overdue, On-Hold tasks stale `> 3` days,
+  and pending/overdue fee payments; emails `WORKFLOW_DIGEST_TO` via `send_email`
+  (`EMAIL_MODE=smtp`), guarded idempotently per business date by
+  `app.workflow_digest_runs`. Add `--dry-run` to preview without writing or emailing.
+- **Database + R2 backup** (`python -m backend.app.ops.backup --once`): runs
+  `pg_dump --format=custom`, verifies `pg_restore --list`, uploads the dump and
+  `.sha256` sidecar to `BACKUP_R2_BUCKET`, syncs objects from `R2_BUCKET` into
+  `media/`, prunes dumps past `BACKUP_RETENTION_DAYS` while preserving the newest 7,
+  and emails `OPS_ALERT_TO` / `WORKFLOW_DIGEST_TO` if a run fails. Verify the
+  newest stored dump and active object sizes with `--verify-latest`.
+
+#### Restore an R2 backup
+
+Create an empty database on an isolated PostgreSQL instance or Neon branch.
+Supply its direct owner connection string as `RESTORE_DATABASE_URL`, the backup
+bucket, endpoint and read credentials, and the original `AUTH_ENCRYPTION_KEY`
+and `AUTH_RECOVERY_PEPPER` through your secret store. The daily backup job
+only needs its existing backup credentials.
+
+```sh
+python -m backend.app.ops.backup --restore
+```
+
+The command checks the newest archive against its SHA-256 sidecar, inspects
+its table of contents and restores it in one database transaction. It detects
+the target version and omits the unsupported session setting on PostgreSQL 16.
+PostgreSQL 17 and later use direct archive restore. Use a patched target for
+older archives that contain the PostgreSQL column option `pg_attver`.
+
+After the restore, the command decrypts the authenticator seeds, verifies
+WhatsApp phone lookup hashes using the recovery pepper, and reads every active
+R2 file from the backup’s `media/` prefix to compare its size and SHA-256 with
+the restored database. The output gives the number checked in each category.
+A zero count means that backup contained no records for that check. The drill
+leaves the restored database available for inspection, including after a
+post-restore verification failure. Remove the drill database or branch when
+finished. For a serving environment, restore the files to their application
+storage keys and reapply the runtime grants before directing traffic to it.

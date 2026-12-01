@@ -83,6 +83,37 @@ def report_content_type(file_path):
     return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
+def convert_document_bytes_to_pdf(source_path: Path, *, timeout: int = 90) -> bytes:
+    """Convert a DOCX or XLSX file to PDF bytes using an isolated LibreOffice profile."""
+    with TemporaryDirectory(prefix="valux-soffice-") as temporary:
+        root = Path(temporary)
+        subprocess.run(
+            [
+                str(SOFFICE),
+                f"-env:UserInstallation={(root / 'profile').as_uri()}",
+                "--headless",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(root),
+                str(source_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        converted = root / f"{source_path.stem}.pdf"
+        if not converted.is_file():
+            raise RuntimeError("PDF conversion did not produce an output file")
+        return converted.read_bytes()
+
+
+def convert_document_to_pdf(source_path: Path, pdf_path: Path, *, timeout: int = 90) -> None:
+    """Convert a DOCX or XLSX file to PDF at pdf_path using an isolated LibreOffice profile."""
+    pdf_path.write_bytes(convert_document_bytes_to_pdf(source_path, timeout=timeout))
+
+
 def safe_xlsx_name(value):
     name = Path(unquote(str(value or "completed-estimation.xlsx"))).name
     name = re.sub(r"[^a-z0-9._ -]+", "_", name, flags=re.IGNORECASE)
@@ -564,8 +595,7 @@ class Handler:
                 if reuse_preview and preview_pdf is not None and preview_pdf.exists():
                     shutil.copyfile(preview_pdf, pdf_path)
                 else:
-                    subprocess.run([str(SOFFICE), "--headless", "--convert-to", "pdf", "--outdir", str(OUTPUT_DIR), str(docx_path)],
-                                   check=True, capture_output=True, text=True, timeout=60)
+                    convert_document_to_pdf(docx_path, pdf_path, timeout=60)
                 if not pdf_path.exists():
                     raise RuntimeError("PDF conversion did not produce an output file")
                 artifact = None
@@ -650,15 +680,7 @@ class Handler:
                 with TemporaryDirectory(prefix="valux-estimation-preview-") as temporary:
                     root = Path(temporary)
                     xlsx_path = generated.save(root / Path(pdf_name).with_suffix(".xlsx"))
-                    subprocess.run(
-                        [str(SOFFICE), f"-env:UserInstallation={(root / 'profile').as_uri()}",
-                         "--headless", "--convert-to", "pdf", "--outdir", str(root), str(xlsx_path)],
-                        check=True,
-                        capture_output=True,
-                        text=True,
-                        timeout=90,
-                    )
-                    pdf = (root / pdf_name).read_bytes()
+                    pdf = convert_document_bytes_to_pdf(xlsx_path, timeout=90)
                 artifact = None
                 if task_code and mode == "completed":
                     artifact = report_service.register_artifact(
@@ -1011,13 +1033,7 @@ class Handler:
             generated = generate_progress_report(payload, docx_path)
             if is_preview:
                 pdf_path = docx_path.with_suffix(".pdf")
-                subprocess.run(
-                    [str(SOFFICE), "--headless", "--convert-to", "pdf", "--outdir", str(OUTPUT_DIR), str(docx_path)],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=90,
-                )
+                convert_document_to_pdf(docx_path, pdf_path, timeout=90)
                 if not pdf_path.exists():
                     raise RuntimeError("Progress report preview conversion did not produce a PDF.")
                 artifact = None

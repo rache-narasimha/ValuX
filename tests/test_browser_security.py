@@ -15,7 +15,7 @@ def test_public_privacy_policy():
     with patch("backend.app.auth.routes.require_full_session", side_effect=AssertionError("unexpected session lookup")):
         page = request("GET", "/privacy")
         assert page.status_code == 200
-        assert b"ValuX privacy policy" in page.body and b"support.valux@gmail.com" in page.body
+        assert b"ValuX privacy policy" in page.body and b"support@valuxtech.com" in page.body
         assert page.headers["content-type"] == "text/html"
         assert "Content-Security-Policy" in page.headers and "Set-Cookie" not in page.headers
         head = request("HEAD", "/privacy")

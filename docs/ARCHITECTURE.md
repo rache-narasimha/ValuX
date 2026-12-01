@@ -10,9 +10,10 @@ valuation_app/
 │   └── app/
 │       ├── auth/              # Identity, sessions, MFA, policy, email and migrations
 │       ├── persistence/       # Durable app-schema migrations and runtime grants
+│       ├── ops/               # Automated PostgreSQL and R2 off-region backups
 │       ├── reference/         # Bank/NBFC directory
 │       ├── reports/           # Task drafts, artifacts, snapshots and local files
-│       ├── workflow/          # Authoritative task lifecycle and payments
+│       ├── workflow/          # Authoritative task lifecycle, payments, and morning digest
 │       ├── valuation/         # Form schemas, calculation, DOCX and media generation
 │       └── web/               # HTTP request handling and static delivery
 ├── frontend/

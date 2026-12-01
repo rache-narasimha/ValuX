@@ -56,6 +56,7 @@ RUN apt-get update \
         libreadline8t64 libsqlite3-0 libssl3t64 libuuid1 libzstd1 zlib1g \
         libreoffice-core-nogui libreoffice-writer-nogui libreoffice-calc-nogui \
         fonts-dejavu-core fonts-liberation fonts-crosextra-carlito \
+        postgresql-client \
     && rm -f /usr/bin/pebble \
     && rm -rf /var/lib/apt/lists/*
 

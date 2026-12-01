@@ -61,6 +61,8 @@ docker compose -f valuation_app/compose.yaml down
 | `backend/app/web/handler.py`            | HTTP routes, previews, static files and downloads                      |
 | `backend/app/auth/`             | PostgreSQL authentication, sessions, MFA, email and operator commands  |
 | `backend/app/auth/migrations.py` | Transactional migrations and least-privilege runtime grants          |
+| `backend/app/workflow/`         | Authoritative tasks, payments, notifications and morning follow-up digest |
+| `backend/app/ops/`              | PostgreSQL and Cloudflare R2 off-region backup and verification CLI    |
 | `frontend/pages/auth.html`      | ValuX login and activation shell                                  |
 | `frontend/assets/js/pages/auth.js` | Login, MFA, email verification and recovery flow                  |
 | `frontend/assets/css/auth.css`  | Responsive ValuX authentication presentation                       |
