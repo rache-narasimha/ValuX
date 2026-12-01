@@ -53,8 +53,6 @@ ASSET_RELEASE = os.environ.get("K_REVISION", "")
 ASSET_RELEASE_PREFIX = "/assets/_release/"
 LOGGER = logging.getLogger(__name__)
 PRIVACY_PAGE = PAGES_DIR / "privacy.html"
-VALUX_PAGE = PAGES_DIR / "valux.html"
-SLN_PAGE = PAGES_DIR / "sln.html"
 
 
 def valuation_schema_script(kind: str) -> bytes:
@@ -320,12 +318,6 @@ class Handler:
         try:
             if path in {"/privacy", "/privacy/"}:
                 self.send_file(PRIVACY_PAGE)
-                return
-            if path in {"/valux", "/valux/"}:
-                self.send_file(VALUX_PAGE)
-                return
-            if path in {"/sln", "/sln/"}:
-                self.send_file(SLN_PAGE)
                 return
             if path == whatsapp_webhook.PATH:
                 whatsapp_webhook.verify_callback(self)

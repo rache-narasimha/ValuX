@@ -52,7 +52,7 @@ def main():
         for path in ("/api/tasks", "/api/institutions", "/api/employees", "/api/schema", "/api/agricultural/schema", "/api/auth/me", "/downloads/missing.xlsx", "/previews/missing.pdf"):
             response, _, _ = call(path)
             assert response.status == 401, (path, response.status)
-        for path in ("/.env", "/.git/config", "/backend/server.py", "/outputs/generated_reports/"):
+        for path in ("/.env", "/.git/config", "/backend/server.py", "/outputs/generated_reports/", "/valux", "/sln"):
             response, _, _ = call(path)
             assert response.status == 303 and response.headers["Location"].startswith("/auth?next="), path
         response, body, _ = call("/api/auth/context")

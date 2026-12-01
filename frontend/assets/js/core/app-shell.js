@@ -19,7 +19,7 @@
   }
   const isLocalHost = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
     || /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(window.location.hostname);
-  const websiteHref = isLocalHost ? "/valux" : "https://valuxtech.com";
+  const websiteHref = isLocalHost ? "http://127.0.0.1:8787" : "https://valuxtech.com";
   const poweredBy = `<div class="powered-by"><span>Powered by</span><a class="valux-brand" href="${websiteHref}" target="_blank" rel="noopener noreferrer" title="ValuX platform" aria-label="ValuX platform"><span class="valux-wordmark">Valu<span>X</span></span><img class="valux-footer-logo" src="${images}valux-monogram.png" alt="" /></a></div>`;
 
   const icons = {
