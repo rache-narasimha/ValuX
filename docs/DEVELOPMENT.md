@@ -368,12 +368,15 @@ identical validated code:
   guarded by `app.employee_digest_runs`; use `EMPLOYEE_DIGEST_TEST_TO` in
   staging to route all employee test emails to a test inbox). Add `--dry-run`
   to preview without writing or emailing.
-- **Database + R2 backup** (`python -m backend.app.ops.backup --once`): runs
+- **Database + R2 backup** (`python -m backend.app.ops.backup --once`, built with
+  the Dockerfile `--target ops` image): runs
   `pg_dump --format=custom`, verifies `pg_restore --list`, uploads the dump and
   `.sha256` sidecar to `BACKUP_R2_BUCKET`, syncs objects from `R2_BUCKET` into
   `media/`, prunes dumps past `BACKUP_RETENTION_DAYS` while preserving the newest 7,
   and emails `OPS_ALERT_TO` / `WORKFLOW_DIGEST_TO` if a run fails. Verify the
-  newest stored dump and active object sizes with `--verify-latest`.
+  newest stored dump and active object sizes with `--verify-latest`. (The default
+  `runtime` target omits `postgresql-client` so web and worker containers have a
+  smaller package footprint.)
 
 #### Restore an R2 backup
 

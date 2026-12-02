@@ -42,7 +42,7 @@ RUN LDFLAGS='-Wl,-rpath=/opt/python/lib' ./configure \
     && make install \
     && /opt/python/bin/python3 --version
 
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS runtime
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS runtime-base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -56,7 +56,6 @@ RUN apt-get update \
         libreadline8t64 libsqlite3-0 libssl3t64 libuuid1 libzstd1 zlib1g \
         libreoffice-core-nogui libreoffice-writer-nogui libreoffice-calc-nogui \
         fonts-dejavu-core fonts-liberation fonts-crosextra-carlito \
-        postgresql-client \
     && rm -f /usr/bin/pebble \
     && rm -rf /var/lib/apt/lists/*
 
@@ -96,9 +95,24 @@ RUN groupadd --system --gid 10001 valux \
     && chown -R valux:valux /app/outputs /home/valux
 
 ARG VALUX_SOURCE_FINGERPRINT
+ARG VALUX_GIT_REVISION=unknown
 LABEL org.opencontainers.image.title="ValuX Property Reports" \
+    org.opencontainers.image.revision="${VALUX_GIT_REVISION}" \
     io.valux.source-fingerprint="${VALUX_SOURCE_FINGERPRINT}"
 
 USER valux
 EXPOSE 4173
 CMD ["python", "-m", "backend.server"]
+
+# Operational image adds PostgreSQL client CLI tools only for backup/restore jobs.
+FROM runtime-base AS ops
+USER root
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+USER valux
+
+# Default build target remains the minimal web/worker runtime without DB CLI tools.
+FROM runtime-base AS runtime

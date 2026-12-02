@@ -16,6 +16,8 @@ def fingerprint(root):
                 continue  # Generated dependencies and bundles are covered by the image digest.
             if path.name.startswith("~$") and path.suffix == ".xlsx":
                 continue  # Transient Excel lock files are excluded by .dockerignore.
+            if relative.as_posix() == "frontend/pages/prototype.html":
+                continue  # Local prototype page is excluded by .dockerignore.
             digest.update(relative.as_posix().encode() + b"\0")
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
