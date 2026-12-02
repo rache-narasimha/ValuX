@@ -35,6 +35,7 @@ const {
   fileData,
   institutionTypeFor,
   isoDate,
+  lockAssignmentBankFields,
   money,
   numeric,
   title,
@@ -701,7 +702,7 @@ function validateRequiredFields(form) {
 function setValues(values) {
   Object.entries(values || {}).forEach(([id, value]) => {
     const input = byId(id);
-    if (!input) return;
+    if (!input || input.readOnly || input.disabled) return;
     if (input.type === "checkbox")
       input.checked = value === "Yes" || value === true;
     else {
@@ -781,7 +782,7 @@ function applyRules() {
     state.sections[sectionIndex].toggleAttribute("hidden", !finalVisible);
     document.querySelectorAll(`[data-section-index="${sectionIndex}"]`).forEach((button) => button.toggleAttribute("hidden", !finalVisible));
     state.sections[sectionIndex].querySelectorAll("input,select,textarea,button").forEach((control) => {
-      if (!control.dataset.preparationMethod) control.disabled = !finalVisible || control.dataset.practiceSubmitted === "true";
+      if (!control.dataset.preparationMethod) control.disabled = !finalVisible || control.dataset.practiceSubmitted === "true" || control.dataset.assignmentLocked === "true";
     });
   });
   ["preview-report", "generate-docx", "generate-pdf"].forEach((id) => byId(id).toggleAttribute("hidden", !online));
@@ -861,9 +862,15 @@ async function init() {
     ),
     host = byId("groups"),
     initialValues = { ...(draft?.values || {}), ...(ReportData.readOnly ? {} : linkedTaskValues()) };
+  const taskValues = linkedTaskValues();
   const revaluation = currentTask()?.reportGroup === "revaluation";
   if (revaluation) {
     Object.assign(initialValues, draft?.values || {});
+    Object.assign(initialValues, {
+      "institution.type": taskValues["institution.type"],
+      "bank.name": taskValues["bank.name"],
+      "bank.branch": taskValues["bank.branch"],
+    });
     document.title = currentTask().reportLabel;
     const title = document.querySelector(".report-shell-title strong, header h1");
     if (title) title.textContent = currentTask().reportLabel;
@@ -965,8 +972,11 @@ async function init() {
     setValues({ ...initialValues, "institution.type": type });
     applyInstitutionOptions();
     setValues(initialValues);
+    if (ReportData.taskCode && currentTask()) {
+      lockAssignmentBankFields(taskValues);
+    }
     if (!ReportData.readOnly) {
-      Object.entries(linkedTaskValues()).forEach(([id, value]) => {
+      Object.entries(taskValues).forEach(([id, value]) => {
         if (initialValues[id] === value) FormTabOrder.mark(byId(id));
       });
     }

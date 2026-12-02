@@ -527,15 +527,14 @@ class Handler:
                 auth_routes.verify_csrf(self)
                 payload = report_service.hydrate_media(task_code, payload, session)
             require_online_media(payload.get("photos"), payload.get("map"))
-            values = payload.get("values", {})
             OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             is_agricultural = request_path in agricultural_paths
             is_preview = request_path.endswith("/preview")
             expected_report_key = "valuation-agricultural" if is_agricultural else "valuation-general"
-            validate_report_values(expected_report_key, values)
             revaluation = False
             if task_code:
                 report_task = report_service.require_report_key(task_code, session, expected_report_key)
+                payload = report_service.lock_task_report_payload(report_task, payload)
                 revaluation = report_task["report_group"] == "revaluation"
                 if not is_preview:
                     report_service.require_current_preview(task_code, session, payload.get("preview_id", ""))
@@ -544,6 +543,8 @@ class Handler:
                     if cached:
                         self.send_json(cached)
                         return
+            values = payload.get("values", {})
+            validate_report_values(expected_report_key, values)
             prefix = "agricultural-valuation" if is_agricultural else "valuation"
             preview_id = str(time.time_ns()) if is_preview else str(payload.get("preview_id", ""))
             if not task_code and not is_agricultural:

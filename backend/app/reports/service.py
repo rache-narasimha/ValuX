@@ -381,6 +381,23 @@ def preview_input_fingerprint(task_code: str, session: dict[str, Any]) -> str:
     return row["input_fingerprint"]
 
 
+def lock_task_report_payload(task: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Keep task-linked assignment bank details authoritative on valuation report payloads."""
+    if task.get("report_key") in {"valuation-general", "valuation-agricultural"} and isinstance(payload, dict):
+        values = payload.get("values")
+        if isinstance(values, dict):
+            payload = {
+                **payload,
+                "values": {
+                    **values,
+                    "institution.type": task["institution_type_snapshot"],
+                    "bank.name": task["institution_name_snapshot"],
+                    "bank.branch": task["branch"],
+                },
+            }
+    return payload
+
+
 def cached_general_report(task_code, session, payload, *, preview=False, pdf=False):
     """Reuse a durable matching DOCX/PDF pair; preview never completes a task.
 
@@ -397,7 +414,10 @@ def cached_general_report(task_code, session, payload, *, preview=False, pdf=Fal
         draft = database.execute("SELECT * FROM app.report_drafts WHERE task_id=%s", (task["id"],)).fetchone()
         if not draft:
             return None
-        incoming = {**payload, "preparationRevision": draft["payload"].get("preparationRevision", 0)}
+        incoming = lock_task_report_payload(
+            task,
+            {**payload, "preparationRevision": draft["payload"].get("preparationRevision", 0)},
+        )
         fingerprint = report_input_fingerprint(incoming, task["report_key"], draft["schema_version"], _current_template_version(task["report_key"]))
         if fingerprint != draft["input_fingerprint"]:
             raise ReportDataError("Save the current form before preparing its report.", 409, "draft_required")
@@ -611,6 +631,7 @@ def save_draft(task_code: str, values: dict[str, Any], session: dict[str, Any]) 
                     normalized.pop("preparationRevision", None)
                     if revision or linked_report:
                         normalized["preparationRevision"] = revision
+            normalized = lock_task_report_payload(task, normalized)
             selected_source = "online" if mode == "online" else upload_type if mode == "offline" else None
             preparation_changed = workflow_service.set_preparation_source(database, task, actor, selected_source)
             input_fingerprint = report_input_fingerprint(
@@ -1013,6 +1034,8 @@ def register_artifact(
         with connection() as database:
             task = _task(database, task_code, lock=True)
             _require_editable(actor, task)
+            if payload is not None:
+                payload = lock_task_report_payload(task, payload)
             _validate_artifact(task, artifact_type, source, payload)
             selected_source = (payload or {}).get("preparationSource") or ("retrospective" if retrospective else "online" if source == "generated" and artifact_type != "preview_pdf" else None)
             if selected_source is not None and selected_source not in {"online", "template", "retrospective"}:

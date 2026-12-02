@@ -90,6 +90,43 @@
       : "";
   }
 
+  function lockAssignmentBankFields(bankValues = {}) {
+    const typeValue =
+      bankValues["institution.type"] ||
+      institutionTypeFor(bankValues["bank.name"]);
+    const typeControl = byId("institution.type");
+    if (typeControl) {
+      if (typeValue) typeControl.value = typeValue;
+      typeControl.dataset.assignmentLocked = "true";
+      typeControl.disabled = true;
+    }
+    applyInstitutionOptions();
+    const bankControl = byId("bank.name");
+    if (bankControl) {
+      const bankName = bankValues["bank.name"] || "";
+      if (
+        bankName &&
+        ![...bankControl.options].some((option) => option.value === bankName)
+      ) {
+        const option = document.createElement("option");
+        option.value = bankName;
+        option.textContent = bankName;
+        bankControl.append(option);
+      }
+      if (bankName) bankControl.value = bankName;
+      bankControl.dataset.assignmentLocked = "true";
+      bankControl.disabled = true;
+    }
+    const branchControl = byId("bank.branch");
+    if (branchControl) {
+      if (bankValues["bank.branch"] !== undefined) {
+        branchControl.value = bankValues["bank.branch"] ?? "";
+      }
+      branchControl.readOnly = true;
+      global.FormTabOrder?.mark(branchControl);
+    }
+  }
+
   function fileData(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -113,6 +150,7 @@
     fileData,
     institutionTypeFor,
     isoDate,
+    lockAssignmentBankFields,
     money,
     numeric,
     title,

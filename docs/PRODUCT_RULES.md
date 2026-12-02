@@ -137,6 +137,9 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   drill-downs and assignment exports carry the selected type.
 - Lists load bounded pages of records and fetch/show more rather than rendering
   an unbounded task collection at once.
+- Once an assignment is created, its selected institution type, bank/NBFC
+  name, and branch are locked to the assignment across task-linked report
+  forms, saved drafts, and generated outputs.
 - A non-Cancelled valuation or estimation assignment blocks creation of another
   assignment with the same report type, institution, assigned date, branch,
   applicant/customer, and property description. Cancelling the earlier task
@@ -831,7 +834,7 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Sign-in identifies ValuX as SLN Consultancy & Engineering Services' private
   property-report workspace and requests only ValuX-issued account credentials.
   It does not claim an unverified session-encryption strength or request a bank
-  or email-account password. The support address is support.valux@gmail.com.
+  or email-account password. The support address is support@valuxtech.com.
 - Browser responses restrict scripts and network connections to the app origin.
   Trusted server bootstrap scripts receive a fresh per-response CSP nonce;
   user-provided HTML is never authorized by adding a nonce. Same-origin/blob

@@ -113,6 +113,9 @@ try:
             "revision": 0,
             "payload": {
                 "values": {
+                    "institution.type": "NBFC",
+                    "bank.name": "Attempted Override Bank",
+                    "bank.branch": "Other Branch",
                     "applicant": "Durable",
                     "site.shape": "Rectangular",
                     "calculation.overrides": json.dumps({"valuation.present_market_value": "1234567", "valuation.distress_value": "0"}),
@@ -125,6 +128,9 @@ try:
     )
     stored_keys = [row["storage_key"] for row in database.execute("SELECT storage_key FROM app.stored_files WHERE created_by_user_id = %s", (father_id,)).fetchall()]
     assert draft["revision"] == 1
+    assert draft["payload"]["values"]["institution.type"] == valuation["institutionType"]
+    assert draft["payload"]["values"]["bank.name"] == valuation["institutionName"]
+    assert draft["payload"]["values"]["bank.branch"] == valuation["branch"]
     photo = draft["payload"]["photos"][0]
     assert photo["storedFileId"] and photo["data"].startswith(f"/api/tasks/{valuation['id']}/draft-files/")
     loaded = reports.get_draft(valuation["id"], father)

@@ -225,4 +225,13 @@ assert.match(
   "Estimation preview approval must be retained by the shared report-data boundary after showing server totals",
 );
 
+const authPageSource = fs.readFileSync(path.join(root, "frontend", "pages", "auth.html"), "utf8");
+assert.match(authPageSource, /mailto:support@valuxtech\.com\b/, "Sign-in support link must use support@valuxtech.com");
+assert.doesNotMatch(authPageSource, /support\.valux@gmail\.com/i, "Sign-in support link must not use the retired Gmail address");
+for (const pageFile of ["general.js", "agricultural.js"]) {
+  const controller = fs.readFileSync(path.join(root, "frontend", "assets", "js", "pages", pageFile), "utf8");
+  assert.match(controller, /lockAssignmentBankFields/, `${pageFile} must lock task-assigned bank details`);
+  assert.match(controller, /control\.dataset\.assignmentLocked === "true"/, `${pageFile} must keep locked bank selects disabled when switching sections`);
+}
+
 console.log("PASS: frontend pages, controllers, IDs, and local assets are consistent");
