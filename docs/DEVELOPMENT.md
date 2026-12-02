@@ -362,7 +362,12 @@ identical validated code:
   collects active tasks due today or overdue, On-Hold tasks stale `> 3` days,
   and pending/overdue fee payments; emails `WORKFLOW_DIGEST_TO` via `send_email`
   (`EMAIL_MODE=smtp`), guarded idempotently per business date by
-  `app.workflow_digest_runs`. Add `--dry-run` to preview without writing or emailing.
+  `app.workflow_digest_runs`. It also collects per-employee daily summaries of
+  assigned non-closed tasks (`EMPLOYEE_DIGEST_ENABLED=true`, excluding `Closed`
+  tasks with zero balance due and skipping employees with zero qualifying tasks,
+  guarded by `app.employee_digest_runs`; use `EMPLOYEE_DIGEST_TEST_TO` in
+  staging to route all employee test emails to a test inbox). Add `--dry-run`
+  to preview without writing or emailing.
 - **Database + R2 backup** (`python -m backend.app.ops.backup --once`): runs
   `pg_dump --format=custom`, verifies `pg_restore --list`, uploads the dump and
   `.sha256` sidecar to `BACKUP_R2_BUCKET`, syncs objects from `R2_BUCKET` into

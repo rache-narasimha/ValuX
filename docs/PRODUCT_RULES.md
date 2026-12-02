@@ -900,7 +900,11 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   receives one scheduled daily morning follow-up email digest (tasks due today
   or overdue, On-Hold tasks > 3 days, and pending/overdue fee payments) sent
   from `no-reply@valuxtech.com` to the configured `WORKFLOW_DIGEST_TO`
-  recipient; employees do not receive financial/payment digest emails.
+  recipient on working days (Mon–Sat). Active employees also receive an
+  automated Mon–Sat morning summary of their assigned open and payment-due
+  tasks (skipping fully closed tasks marked Closed with zero payment due, and
+  skipping email delivery when the employee has no active or payment-due
+  tasks).
 - When the WhatsApp verification requirement is enabled, new and existing CEO
   and Employee accounts verify one WhatsApp number before accessing the
   workspace. The verification code is solely for that number. Password and

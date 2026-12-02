@@ -1,8 +1,12 @@
-"""Email delivery for verification and password recovery."""
+"""Email delivery for verification, password recovery, and workflow alerts."""
 
+from email.message import EmailMessage
+from functools import lru_cache
+import html
+from pathlib import Path
+import re
 import smtplib
 import ssl
-from email.message import EmailMessage
 
 from .config import (
     APP_BASE_URL,
@@ -14,13 +18,77 @@ from .config import (
     SMTP_USE_TLS,
 )
 
+VALUX_LOGO_PATH = Path(__file__).resolve().parents[3] / "frontend" / "assets" / "images" / "valux-monogram.png"
+VALUX_LOGO_CID = "valux-logo@valuxtech.com"
+URL_PATTERN = re.compile(r"(https?://[^\s<>\"]+)")
 
-def send_email(recipient: str, subject: str, body: str) -> None:
+
+@lru_cache(maxsize=1)
+def _valux_logo_bytes() -> bytes:
+    try:
+        return VALUX_LOGO_PATH.read_bytes()
+    except OSError:
+        return b""
+
+
+def _linkify_escaped(text: str) -> str:
+    escaped = html.escape(text)
+    return URL_PATTERN.sub(
+        lambda m: f'<a href="{m.group(1)}" style="color:#a64112;text-decoration:underline;">{m.group(1)}</a>',
+        escaped,
+    )
+
+
+def render_valux_html(body: str, *, include_logo: bool = True) -> str:
+    """Render plain-text ValuX email copy into HTML with a branded ValuX signature."""
+    base_url = APP_BASE_URL.strip().rstrip("/") or "https://valuxtech.com"
+    logo_cell = (
+        f'<td style="padding-right:12px;vertical-align:middle;">'
+        f'<img src="cid:{VALUX_LOGO_CID}" alt="ValuX" width="38" height="38" '
+        f'style="display:block;border-radius:8px;background:#ffffff;border:1px solid #dce4ed;padding:3px;" />'
+        f"</td>"
+        if include_logo
+        else ""
+    )
+    return (
+        '<!doctype html><html><body style="margin:0;padding:24px;'
+        "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
+        'color:#101f32;background:#ffffff;">'
+        '<div style="max-width:640px;">'
+        f'<div style="white-space:pre-wrap;font-size:14px;line-height:1.62;color:#101f32;">{_linkify_escaped(body)}</div>'
+        '<table style="margin-top:24px;padding-top:16px;border-top:1px solid #dce4ed;border-collapse:collapse;"><tr>'
+        f"{logo_cell}"
+        '<td style="vertical-align:middle;font-size:13px;line-height:1.45;color:#44556a;">'
+        '<strong style="display:block;color:#101f32;">Valu<span style="color:#a64112;">X</span></strong>'
+        '<span>Digital Operating System for Property Valuation &amp; Lending</span> · '
+        f'<a href="{html.escape(base_url)}" style="color:#a64112;text-decoration:none;">{html.escape(base_url)}</a>'
+        "</td></tr></table></div></body></html>"
+    )
+
+
+def build_message(recipient: str, subject: str, body: str) -> EmailMessage:
+    """Build a plain-text + branded HTML EmailMessage with inline ValuX logo."""
     message = EmailMessage()
     message["From"] = EMAIL_FROM
     message["To"] = recipient
     message["Subject"] = subject
     message.set_content(body)
+    logo_bytes = _valux_logo_bytes()
+    message.add_alternative(render_valux_html(body, include_logo=bool(logo_bytes)), subtype="html")
+    if logo_bytes:
+        message.get_payload()[1].add_related(
+            logo_bytes,
+            maintype="image",
+            subtype="png",
+            cid=f"<{VALUX_LOGO_CID}>",
+            filename="valux-monogram.png",
+            disposition="inline",
+        )
+    return message
+
+
+def send_email(recipient: str, subject: str, body: str) -> None:
+    message = build_message(recipient, subject, body)
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
         if SMTP_USE_TLS:
             smtp.starttls(context=ssl.create_default_context())

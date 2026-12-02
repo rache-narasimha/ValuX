@@ -9,6 +9,7 @@ import uuid
 import psycopg
 from psycopg.rows import dict_row
 
+from backend.app.auth import mailer
 from backend.app.auth.config import DATABASE_URL
 from backend.app.business_time import tenant_today
 from backend.app.workflow import digest, service
@@ -208,6 +209,103 @@ try:
     recovered = digest.run_digest(run_date=four_day_date, recipients_override=["racheshiva@gmail.com"])
     assert recovered["status"] == "sent"
     assert len(sent_emails) == 3
+
+    # Verify branded ValuX inline logo email signature construction.
+    built_msg = mailer.build_message(
+        "rachesai4@gmail.com",
+        "ValuX Test",
+        "Check task https://staging-app.valuxtech.com/tasks/detail?id=TEST-1",
+    )
+    html_body = built_msg.get_body(preferencelist=("html",)).get_content()
+    msg_bytes = built_msg.as_bytes()
+    assert "cid:valux-logo@valuxtech.com" in html_body
+    assert b"valux-monogram.png" in msg_bytes
+    assert 'href="https://staging-app.valuxtech.com/tasks/detail?id=TEST-1"' in html_body
+
+    # Verify Employee Daily Task Summary rules:
+    # - Active employee with open/payment-due tasks gets summary.
+    # - Closed + 0 payment due is excluded (fully closed); Closed + balance due is included.
+    # - Active employee with only fully-closed tasks gets skipped cleanly without email.
+    idle_employee_id = uuid.uuid4()
+    idle_employee = {
+        "user_id": idle_employee_id,
+        "display_name": f"Idle Employee {suffix}",
+        "role": "employee",
+        "login_id": f"digest-idle-{suffix}",
+    }
+    database.execute(
+        """
+        INSERT INTO auth.users
+            (id, user_id, display_name, email, email_verified_at, role, status, password_hash, must_change_password)
+        VALUES (%s, %s, %s, %s, NOW(), %s, 'active', 'digest-test-only', FALSE)
+        """,
+        (idle_employee_id, idle_employee["login_id"], idle_employee["display_name"], f"{idle_employee['login_id']}@valux.local", "employee"),
+    )
+    database.execute(
+        "UPDATE auth.users SET email = %s, email_verified_at = NOW() WHERE id = %s",
+        (f"{employee['login_id']}@valux.local", employee_id),
+    )
+
+    fully_closed = create_sample_task("Fully Closed", assigned_days_ago=8, due_offset_days=2)
+    database.execute(
+        "UPDATE app.tasks SET status = 'Closed', completed_at = NOW(), closed_at = NOW(), report_generated_at = NOW() WHERE id = %s",
+        (uuid.UUID(fully_closed["internalId"]),),
+    )
+    database.execute(
+        "UPDATE app.task_payments SET agreed_fee = 5000, received_amount = 5000 WHERE task_id = %s",
+        (uuid.UUID(fully_closed["internalId"]),),
+    )
+
+    closed_unpaid = create_sample_task("Closed Unpaid", assigned_days_ago=8, due_offset_days=2)
+    database.execute(
+        "UPDATE app.tasks SET status = 'Closed', completed_at = NOW(), closed_at = NOW(), report_generated_at = NOW() WHERE id = %s",
+        (uuid.UUID(closed_unpaid["internalId"]),),
+    )
+    database.execute(
+        "UPDATE app.task_payments SET agreed_fee = 7000, received_amount = 2000 WHERE task_id = %s",
+        (uuid.UUID(closed_unpaid["internalId"]),),
+    )
+
+    idle_closed = service.create_task(
+        {
+            "institutionCode": "CANARA",
+            "branch": "Adoni",
+            "customerName": f"Idle Settled {suffix}",
+            "propertyBrief": "Settled Plot",
+            "reportKey": "valuation-general",
+            "priority": "Normal",
+            "assignee": idle_employee["display_name"],
+            "assignedDate": (today - timedelta(days=5)).isoformat(),
+            "dueDate": today.isoformat(),
+            "initialNote": "Settled note.",
+            "allowDuplicate": True,
+        },
+        father,
+    )
+    database.execute(
+        "UPDATE app.tasks SET status = 'Closed', completed_at = NOW(), closed_at = NOW(), report_generated_at = NOW() WHERE id = %s",
+        (uuid.UUID(idle_closed["internalId"]),),
+    )
+    database.execute(
+        "UPDATE app.task_payments SET agreed_fee = 4000, received_amount = 4000 WHERE task_id = %s",
+        (uuid.UUID(idle_closed["internalId"]),),
+    )
+
+    sent_emails.clear()
+    emp_run = digest.run_employee_digests(run_date=four_day_date, test_recipients_override=["rachesai4@gmail.com"])
+    by_user = {item["user_id"]: item for item in emp_run["results"]}
+    assert by_user[employee["login_id"]]["status"] == "sent"
+    assert by_user[idle_employee["login_id"]]["status"] == "skipped_empty"
+    assert len(sent_emails) == 1
+    assert sent_emails[0][0] == "rachesai4@gmail.com"
+    assert "[ValuX TEST" in sent_emails[0][1]
+    assert closed_unpaid["id"] in sent_emails[0][2]
+    assert fully_closed["id"] not in sent_emails[0][2]
+
+    emp_repeat = digest.run_employee_digests(run_date=four_day_date, test_recipients_override=["rachesai4@gmail.com"])
+    repeat_by_user = {item["user_id"]: item for item in emp_repeat["results"]}
+    assert repeat_by_user[employee["login_id"]]["status"] == "already_sent"
+    assert len(sent_emails) == 1
 
     print("PASS: workflow digest queries, thresholds, formatting, idempotency, and retry recovery")
 finally:

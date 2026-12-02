@@ -8,6 +8,7 @@ EXPECTED_APP_TABLES = {
     "notifications",
     "estimation_snapshot_items",
     "estimation_snapshots",
+    "employee_digest_runs",
     "institutions",
     "report_drafts",
     "report_draft_files",
