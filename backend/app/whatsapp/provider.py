@@ -21,24 +21,19 @@ class _RejectRedirects(HTTPRedirectHandler):
         return None
 
 
+OPT_OUT_CONFIRMATION_TEXT = (
+    "ValuX assignment alerts on WhatsApp have been turned off. "
+    "To enable alerts again, turn them back on in My Account in ValuX."
+)
+
+
 def _text(value):
     return {"type": "text", "text": value}
 
 
-def _template(number, name, values, button_value):
-    if config.MODE != "live":
+def _post_message(payload):
+    if config.MODE != "live" or not config.ACCESS_TOKEN:
         raise DeliveryError("failed")
-    payload = {
-        "messaging_product": "whatsapp", "recipient_type": "individual",
-        "to": number.removeprefix("+"), "type": "template",
-        "template": {
-            "name": name, "language": {"code": config.LANGUAGE},
-            "components": [
-                {"type": "body", "parameters": [_text(value) for value in values]},
-                {"type": "button", "sub_type": "url", "index": "0", "parameters": [_text(button_value)]},
-            ],
-        },
-    }
     request = Request(
         f"https://graph.facebook.com/{config.GRAPH_VERSION}/{config.SENDER_ID}/messages",
         data=json.dumps(payload).encode(),
@@ -57,6 +52,34 @@ def _template(number, name, values, button_value):
         raise DeliveryError(outcome) from None
     except (OSError, URLError, ValueError, TypeError, KeyError, IndexError):
         raise DeliveryError("uncertain") from None
+
+
+def _template(number, name, values, button_value):
+    payload = {
+        "messaging_product": "whatsapp", "recipient_type": "individual",
+        "to": number.removeprefix("+"), "type": "template",
+        "template": {
+            "name": name, "language": {"code": config.LANGUAGE},
+            "components": [
+                {"type": "body", "parameters": [_text(value) for value in values]},
+                {"type": "button", "sub_type": "url", "index": "0", "parameters": [_text(button_value)]},
+            ],
+        },
+    }
+    return _post_message(payload)
+
+
+def send_opt_out_confirmation(number):
+    """Send a plain-text confirmation inside the active WhatsApp reply window."""
+    if config.MODE != "live":
+        return None
+    return _post_message({
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": number.removeprefix("+"),
+        "type": "text",
+        "text": {"preview_url": False, "body": OPT_OUT_CONFIRMATION_TEXT},
+    })
 
 
 def send_code(number, code):

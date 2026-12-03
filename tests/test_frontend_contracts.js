@@ -233,5 +233,9 @@ for (const pageFile of ["general.js", "agricultural.js"]) {
   assert.match(controller, /lockAssignmentBankFields/, `${pageFile} must lock task-assigned bank details`);
   assert.match(controller, /control\.dataset\.assignmentLocked === "true"/, `${pageFile} must keep locked bank selects disabled when switching sections`);
 }
+const accountPageSource = fs.readFileSync(path.join(root, "frontend", "pages", "account.html"), "utf8");
+assert.match(accountPageSource, /name="number"[^>]*value="\+91"/, "Account WhatsApp input must prefill editable +91");
+const authControllerSource = fs.readFileSync(path.join(root, "frontend", "assets", "js", "pages", "auth.js"), "utf8");
+assert.match(authControllerSource, /id="whatsapp-number"[^>]*value="\+91"/, "Auth WhatsApp setup input must prefill editable +91");
 
 console.log("PASS: frontend pages, controllers, IDs, and local assets are consistent");

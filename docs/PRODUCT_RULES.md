@@ -922,7 +922,9 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   code and a verification code to the new number. Verification replaces the old
   number and requires fresh consent to resume alerts. Opting out in the app,
   through WhatsApp, or via the operator cancels queued alerts while preserving
-  account access and in-app notifications. Provider failures do not undo task
+  account access and in-app notifications. Replying STOP through WhatsApp
+  sends one confirmation that WhatsApp alerts are turned off and can be
+  re-enabled in My Account. Provider failures do not undo task
   changes.
 
 ## 9. Current deferred scope

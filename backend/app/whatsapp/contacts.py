@@ -282,6 +282,7 @@ def _disable(database, user_id):
     _cancel_queued(database, user_id)
     if changed:
         audit(database, "whatsapp_alerts_opted_out", user_id)
+    return bool(changed)
 
 
 def opt_out(session):
@@ -300,17 +301,22 @@ def stop_from_number(database, number):
         """,
         (phone_key, phone_key),
     ).fetchall()
+    stopped = False
     for user in users:
         user_id = user["user_id"]
         database.execute("SELECT id FROM auth.users WHERE id=%s FOR UPDATE", (user_id,))
-        database.execute(
-            "UPDATE app.whatsapp_challenges SET consent=FALSE WHERE user_id=%s AND phone_key=%s",
+        challenge = database.execute(
+            "UPDATE app.whatsapp_challenges SET consent=FALSE "
+            "WHERE user_id=%s AND phone_key=%s AND consent=TRUE RETURNING 1",
             (user_id, phone_key),
-        )
+        ).fetchone()
+        if challenge:
+            stopped = True
         if database.execute(
             "SELECT 1 FROM app.whatsapp_contacts WHERE user_id=%s AND phone_key=%s", (user_id, phone_key)
         ).fetchone():
-            _disable(database, user_id)
+            stopped = _disable(database, user_id) or stopped
+    return stopped
 
 
 def operator_opt_out(login_id):

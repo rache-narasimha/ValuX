@@ -279,7 +279,7 @@
         </form>`
       : `<form class="auth-form" id="whatsapp-form">
           <span data-form-message></span>
-          <div class="auth-field"><label for="whatsapp-number">WhatsApp number with country code</label><input id="whatsapp-number" name="number" type="tel" autocomplete="tel" maxlength="28" required placeholder="+91" /></div>
+          <div class="auth-field"><label for="whatsapp-number">WhatsApp number with country code</label><input id="whatsapp-number" name="number" type="tel" autocomplete="tel" maxlength="28" required placeholder="+91" value="+91" /></div>
           <label class="auth-whatsapp-consent"><input type="checkbox" name="alerts" /> Send SLN assignment alerts to this number on WhatsApp. I can stop alerts in My Account.</label>
           <p class="auth-note">Sending the code requests one WhatsApp message to verify your number.</p>
           <button type="submit" class="auth-primary">Send verification code</button>

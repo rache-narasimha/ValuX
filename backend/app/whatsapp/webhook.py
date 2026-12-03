@@ -6,7 +6,7 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 from ..auth.database import connection
-from . import config, contacts, outbox
+from . import config, contacts, outbox, provider
 
 PATH = "/api/integrations/whatsapp/webhook"
 BODY_LIMIT = 512 * 1024
@@ -27,6 +27,7 @@ def verify_callback(handler):
 def apply_event(event):
     if not isinstance(event, dict) or event.get("object") != "whatsapp_business_account":
         return
+    stopped_numbers = []
     with connection() as database:
         for entry in _objects(event.get("entry")):
             for change in _objects(entry.get("changes")):
@@ -47,7 +48,14 @@ def apply_event(event):
                         and body["body"].strip().casefold() in {"stop", "unsubscribe", "opt out", "opt-out"}
                         and isinstance(sender, str) and re.fullmatch(r"[1-9][0-9]{7,14}", sender)
                     ):
-                        contacts.stop_from_number(database, f"+{sender}")
+                        number = f"+{sender}"
+                        if contacts.stop_from_number(database, number) and number not in stopped_numbers:
+                            stopped_numbers.append(number)
+    for number in stopped_numbers:
+        try:
+            provider.send_opt_out_confirmation(number)
+        except provider.DeliveryError:
+            pass
 
 
 def _objects(value):

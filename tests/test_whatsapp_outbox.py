@@ -116,14 +116,19 @@ def run(database):
             def send_json(self, _body):
                 self.status = 200
 
-        with patch.multiple(config, MODE="live", APP_SECRET="local-test-secret", SENDER_ID="123456"):
+        with patch.multiple(config, MODE="live", APP_SECRET="local-test-secret", SENDER_ID="123456"), \
+                patch.object(provider, "send_opt_out_confirmation") as ack:
+            ack.side_effect = [provider.DeliveryError("failed"), "wamid.stop-ack"]
             bad = Callback("sha256=incorrect")
             webhook.receive_callback(bad)
             assert bad.status == 403 and any(item["status"] == "queued" for item in queue())
             valid = Callback("sha256=" + hmac.digest(b"local-test-secret", raw, "sha256").hex())
             webhook.receive_callback(valid)
-            webhook.receive_callback(valid)
             assert valid.status == 200
+            assert ack.call_count == 1 and ack.call_args[0][0] == numbers[employee["user_id"]]
+            # Replaying the exact STOP event after opt-out completes must stay idempotent without duplicate replies.
+            webhook.receive_callback(valid)
+            assert valid.status == 200 and ack.call_count == 1
             message = event["entry"][0]["changes"][0]["value"]["messages"][0]
             for reply in ("Hi", "Subscribe"):
                 message["text"]["body"] = reply
@@ -136,8 +141,18 @@ def run(database):
                     (employee["user_id"],),
                 ).fetchone()
                 assert contact["opted_in_at"] is None
+            assert ack.call_count == 1
         assert next(item for item in queue() if item["id"] == pending["id"])["status"] == "cancelled"
         assert outbox.dispatch() == 0
+
+        # Confirm send_opt_out_confirmation posts a plain text reply with re-enable guidance when live credentials exist.
+        with patch.multiple(config, MODE="live", ACCESS_TOKEN="test-token", SENDER_ID="123456", GRAPH_VERSION="v25.0"), \
+                patch.object(provider, "_post_message", return_value="wamid.ack") as post:
+            assert provider.send_opt_out_confirmation("+919849000001") == "wamid.ack"
+            sent_payload = post.call_args[0][0]
+            assert sent_payload["type"] == "text"
+            assert sent_payload["to"] == "919849000001"
+            assert "My Account" in sent_payload["text"]["body"] and "turned off" in sent_payload["text"]["body"]
 
 
 if __name__ == "__main__":

@@ -47,6 +47,7 @@
   change.addEventListener("click", () => {
     verifyForm.hidden = true;
     numberForm.hidden = false;
+    if (!numberForm.elements.number.value.trim()) numberForm.elements.number.value = "+91";
     numberForm.elements.number.focus();
   });
 
