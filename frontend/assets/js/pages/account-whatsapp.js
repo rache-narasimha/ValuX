@@ -1,12 +1,14 @@
-/** Contact verification and consent for the signed-in user's own WhatsApp number. */
+/** Number verification and assignment alert toggle for the signed-in user's WhatsApp contact. */
 (function () {
   "use strict";
   const get = id => document.getElementById(id);
   const panel = get("whatsapp-settings");
   const numberForm = get("whatsapp-number-form");
   const verifyForm = get("whatsapp-verify-form");
+  const alertsRow = get("whatsapp-alerts-row");
+  const alertsToggle = get("whatsapp-alerts-toggle");
+  const alertsState = get("whatsapp-alerts-state");
   const change = get("whatsapp-change");
-  const stop = get("whatsapp-stop");
   const message = get("whatsapp-message");
   const endpoint = "/api/auth/whatsapp";
   let busy = false;
@@ -15,12 +17,15 @@
     panel.hidden = !state.enabled;
     if (!state.enabled) return;
     const verified = state.verified
-      ? `Verified number ending ${state.ending}. Alerts are ${state.alerts ? "on" : "off"}.`
+      ? `Verified number ending ${state.ending}.`
       : "No WhatsApp number verified.";
     get("whatsapp-status").textContent = state.pendingEnding
       ? `${verified} Enter the code sent to the number ending ${state.pendingEnding}.` : verified;
-    change.textContent = state.pendingEnding ? "Request another code" : state.verified ? "Change number or alerts" : "Verify number";
-    stop.hidden = !state.alerts && !state.pendingEnding;
+    const alertsOn = Boolean(state.alerts);
+    alertsRow.hidden = !state.verified;
+    alertsToggle.setAttribute("aria-checked", String(alertsOn));
+    alertsState.textContent = alertsOn ? "On" : "Off";
+    change.textContent = state.pendingEnding ? "Request another code" : state.verified ? "Change number" : "Verify number";
     verifyForm.hidden = !state.pendingEnding;
     numberForm.hidden = true;
   }
@@ -56,8 +61,7 @@
     const values = new FormData(numberForm);
     action(async () => {
       const result = await BusinessApi.post(endpoint + "/start", {
-        number: values.get("number"), authenticator: values.get("authenticator"),
-        alerts: values.has("alerts"), requestCode: true,
+        number: values.get("number"), authenticator: values.get("authenticator"), requestCode: true,
       });
       numberForm.reset();
       describe(await BusinessApi.get(endpoint));
@@ -72,14 +76,15 @@
       await BusinessApi.post(endpoint + "/confirm", { code: new FormData(verifyForm).get("code") });
       verifyForm.reset();
       describe(await BusinessApi.get(endpoint));
-      showMessage("WhatsApp number verified.");
+      showMessage("WhatsApp number verified. Assignment alerts are on.");
     });
   });
 
-  stop.addEventListener("click", () => action(async () => {
-    await BusinessApi.post(endpoint + "/opt-out", {});
+  alertsToggle.addEventListener("click", () => action(async () => {
+    const enable = alertsToggle.getAttribute("aria-checked") !== "true";
+    await BusinessApi.post(endpoint + (enable ? "/opt-in" : "/opt-out"), {});
     describe(await BusinessApi.get(endpoint));
-    showMessage("WhatsApp assignment alerts are off.");
+    showMessage(enable ? "WhatsApp assignment alerts are on." : "WhatsApp assignment alerts are off.");
   }));
 
   BusinessApi.get(endpoint).then(describe).catch(() => {

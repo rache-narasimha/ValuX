@@ -166,7 +166,7 @@ def start(session, payload):
     if not config.enabled():
         raise AuthError("WhatsApp verification is unavailable.", 503, "whatsapp_unavailable")
     number = normalize_phone(payload.get("number"))
-    if payload.get("requestCode") is not True or not isinstance(payload.get("alerts"), bool):
+    if payload.get("requestCode") is not True:
         raise AuthError("Confirm that ValuX may send a verification code to this number.")
     phone_key = phone_lookup_key(number)
     challenge_id = uuid.uuid4()
@@ -197,7 +197,7 @@ def start(session, payload):
               window_started_at=excluded.window_started_at, window_count=excluded.window_count
             """,
             (session["user_id"], challenge_id, session["id"], phone_key, security.encrypt_secret(number),
-             _digest("code", f"{challenge_id}:{code}"), payload["alerts"], instant, instant + CODE_LIFETIME,
+             _digest("code", f"{challenge_id}:{code}"), True, instant, instant + CODE_LIFETIME,
              last["window_started_at"] if within_window else instant, last["window_count"] + 1 if within_window else 1),
         )
     try:
@@ -283,6 +283,30 @@ def _disable(database, user_id):
     if changed:
         audit(database, "whatsapp_alerts_opted_out", user_id)
     return bool(changed)
+
+
+def _enable(database, user_id):
+    changed = database.execute(
+        "UPDATE app.whatsapp_contacts SET opted_in_at=NOW(), opted_out_at=NULL, "
+        "consent_version=%s, revision=%s WHERE user_id=%s AND opted_in_at IS NULL RETURNING user_id",
+        (config.CONSENT_VERSION, uuid.uuid4(), user_id),
+    ).fetchone()
+    if changed:
+        audit(database, "whatsapp_alerts_opted_in", user_id)
+    return bool(changed)
+
+
+def opt_in(session):
+    with connection() as database:
+        current = _lock_account(database, session)
+        if current["scope"] != "full":
+            raise AuthError("Complete sign-in to manage WhatsApp alerts.", 403, "forbidden")
+        contact = database.execute(
+            "SELECT 1 FROM app.whatsapp_contacts WHERE user_id=%s FOR UPDATE", (session["user_id"],)
+        ).fetchone()
+        if not contact:
+            raise AuthError("Verify a WhatsApp number before enabling alerts.", 400, "whatsapp_not_verified")
+        _enable(database, session["user_id"])
 
 
 def opt_out(session):

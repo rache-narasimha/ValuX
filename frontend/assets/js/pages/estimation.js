@@ -27,7 +27,31 @@
   const autofilled = (value, system = true) => system && value != null && value !== "" ? " data-tab-autofilled" : "";
   const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+  const DEFAULT_ESTIMATION_PLACE = "Adoni";
+
   function currentTask() { return ReportData.taskCode && window.TaskStore ? TaskStore.get(ReportData.taskCode) : null; }
+
+  function defaultApplicantName(task = currentTask()) {
+    const name = String(task?.customerName || "").trim();
+    const branch = String(task?.branch || "").trim();
+    if (!name || !branch) return name;
+    const lowerName = name.toLowerCase();
+    const lowerBranch = branch.toLowerCase();
+    if (lowerName === lowerBranch || lowerName.endsWith(`, ${lowerBranch}`) || lowerName.endsWith(`,${lowerBranch}`)) {
+      return name;
+    }
+    return `${name}, ${branch}`;
+  }
+
+  function applyDefaultDetails() {
+    if (ReportData.readOnly) return;
+    if (!String(state.details.place || "").trim()) state.details.place = DEFAULT_ESTIMATION_PLACE;
+    const task = currentTask();
+    if (!task) return;
+    const applicant = defaultApplicantName(task);
+    if (applicant && !String(state.details.applicantName || "").trim()) state.details.applicantName = applicant;
+    if (!String(state.details.workDescription || "").trim()) state.details.workDescription = task.propertyBrief;
+  }
 
   function confirmReportInvalidation(message = "Changing estimation details will make the retained estimation report outdated. Continue and prepare a new report before completing this task?") {
     const task = currentTask();
@@ -181,12 +205,14 @@
 
   function setupPanel() {
     const details = state.details;
+    const defaultApplicant = defaultApplicantName();
     return ValuxUI.estimationSetupPanel([
       { id: "estimate-date", label: "Date of Estimation", detail: "estimateDate", value: details.estimateDate, type: "date" },
-      { id: "place", label: "Place", detail: "place", value: details.place },
+      { id: "place", label: "Place", detail: "place", value: details.place,
+        autofilled: details.place === DEFAULT_ESTIMATION_PLACE },
       { id: "applicant-name", label: "Name of the Applicant", detail: "applicantName", value: details.applicantName,
-        autofilled: details.applicantName === currentTask()?.customerName,
-        help: "Enter the applicant name and place, for example: Customer Name, Adoni." },
+        autofilled: Boolean(defaultApplicant) && details.applicantName === defaultApplicant,
+        help: "Enter the applicant name and place, for example: Customer Name, Adoni. Prefilled from the assignment branch — edit the place if it differs." },
       { id: "work-description", label: "Name of the Work", detail: "workDescription", value: details.workDescription, type: "textarea",
         help: "Enter the overall proposed work without its address. Put the site address in Address of the Work; the report combines them once." },
       { id: "work-address", label: "Address of the Work", detail: "workAddress", value: details.workAddress, type: "textarea" },
@@ -1765,6 +1791,7 @@
     window.clearTimeout(saveTimer);
     await ReportData.discard(DRAFT_KEY);
     Object.assign(state, { propertyType: "", construction: "", subtype: "", current: 0, details: {}, components: [], editingComponentId: null });
+    applyDefaultDetails();
     $("status").textContent = "Draft discarded";
     renderAll({ sectionKey: "setup" });
   }
@@ -2188,7 +2215,6 @@
   $("close-review").addEventListener("click", () => { $("review-modal").hidden = true; });
   $("review-modal").addEventListener("click", (event) => { if (event.target === $("review-modal")) $("review-modal").hidden = true; });
   await restoreDraft();
-  if (currentTask() && !String(state.details.applicantName || "").trim()) state.details.applicantName = currentTask().customerName;
-  if (currentTask() && !String(state.details.workDescription || "").trim()) state.details.workDescription = currentTask().propertyBrief;
+  applyDefaultDetails();
   renderAll({ sectionKey: "setup" });
 })();

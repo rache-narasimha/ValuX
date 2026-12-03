@@ -269,7 +269,7 @@
   }
 
   function whatsappSetupView(ending = null, info = "") {
-    const title = head("Verify your WhatsApp number", "Verify a mobile number to finish setup. Assignment alerts are optional.", "WA");
+    const title = head("Verify your WhatsApp number", "Verify your mobile number to finish setup. You can manage assignment alerts in My Account.", "WA");
     const controls = ending
       ? `<form class="auth-form" id="whatsapp-form">
           <span data-form-message></span>
@@ -280,8 +280,7 @@
       : `<form class="auth-form" id="whatsapp-form">
           <span data-form-message></span>
           <div class="auth-field"><label for="whatsapp-number">WhatsApp number with country code</label><input id="whatsapp-number" name="number" type="tel" autocomplete="tel" maxlength="28" required placeholder="+91" value="+91" /></div>
-          <label class="auth-whatsapp-consent"><input type="checkbox" name="alerts" /> Send SLN assignment alerts to this number on WhatsApp. I can stop alerts in My Account.</label>
-          <p class="auth-note">Sending the code requests one WhatsApp message to verify your number.</p>
+          <p class="auth-note">Sending the code requests one WhatsApp message to verify your number. Assignment alerts start on once verified and can be turned off anytime in My Account.</p>
           <button type="submit" class="auth-primary">Send verification code</button>
         </form>`;
     render(title + message(info, "success") + controls + '<button type="button" id="whatsapp-exit" class="auth-link">Return to sign in</button>');
@@ -296,7 +295,7 @@
           return;
         }
         const sent = await request("/api/auth/whatsapp/start", {
-          number: values.get("number"), alerts: values.has("alerts"), requestCode: true,
+          number: values.get("number"), requestCode: true,
         });
         whatsappSetupView(sent.ending, sent.uncertain
           ? "If your code arrives, enter it below. Otherwise request another code in one minute."

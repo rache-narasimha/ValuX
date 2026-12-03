@@ -171,7 +171,7 @@ def handle_post(handler, path: str) -> bool:
         payload = read_payload(handler, 3 * 1024 * 1024 if path == "/api/auth/profile/photo" else 64 * 1024)
         ip, user_agent = _client(handler)
 
-        if path in {"/api/auth/whatsapp/start", "/api/auth/whatsapp/confirm", "/api/auth/whatsapp/opt-out"}:
+        if path in {"/api/auth/whatsapp/start", "/api/auth/whatsapp/confirm", "/api/auth/whatsapp/opt-in", "/api/auth/whatsapp/opt-out"}:
             session = current_session(handler)
             if not session or not whatsapp_config.enabled():
                 raise service.AuthError("WhatsApp settings are unavailable.", 403, "forbidden")
@@ -180,9 +180,12 @@ def handle_post(handler, path: str) -> bool:
             elif path.endswith("/confirm"):
                 whatsapp.confirm(session, payload.get("code"))
                 handler.send_json({"ok": True, "next": "complete"})
+            elif path.endswith("/opt-in"):
+                whatsapp.opt_in(session)
+                handler.send_json({"ok": True, "alerts": True})
             else:
                 whatsapp.opt_out(session)
-                handler.send_json({"ok": True})
+                handler.send_json({"ok": True, "alerts": False})
             return True
 
         if path == "/api/auth/activity":

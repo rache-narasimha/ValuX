@@ -235,7 +235,14 @@ for (const pageFile of ["general.js", "agricultural.js"]) {
 }
 const accountPageSource = fs.readFileSync(path.join(root, "frontend", "pages", "account.html"), "utf8");
 assert.match(accountPageSource, /name="number"[^>]*value="\+91"/, "Account WhatsApp input must prefill editable +91");
+assert.match(accountPageSource, /id="whatsapp-alerts-toggle"[^>]*role="switch"/, "Account WhatsApp alerts control must expose an accessible toggle switch");
+assert.doesNotMatch(accountPageSource, /name="alerts"/, "Account number verification must stay separate from alerts activation");
+const accountWhatsAppController = fs.readFileSync(path.join(root, "frontend", "assets", "js", "pages", "account-whatsapp.js"), "utf8");
+assert.match(accountWhatsAppController, /\/opt-in[\s\S]*\/opt-out/, "Account WhatsApp toggle must support both enabling and disabling alerts");
 const authControllerSource = fs.readFileSync(path.join(root, "frontend", "assets", "js", "pages", "auth.js"), "utf8");
 assert.match(authControllerSource, /id="whatsapp-number"[^>]*value="\+91"/, "Auth WhatsApp setup input must prefill editable +91");
+assert.doesNotMatch(authControllerSource, /name="alerts"/, "Auth WhatsApp number setup must not club an alerts checkbox");
+assert.match(estimationController, /DEFAULT_ESTIMATION_PLACE = "Adoni"/, "Estimation Setup must prefill Place as Adoni");
+assert.match(estimationController, /defaultApplicantName[\s\S]*task\?\.branch[\s\S]*Prefilled from the assignment branch — edit the place if it differs/, "Estimation applicant name must prefill Customer Name, Branch with an edit check reminder");
 
 console.log("PASS: frontend pages, controllers, IDs, and local assets are consistent");

@@ -913,19 +913,23 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   workspace. The verification code is solely for that number. Password and
   authenticator sign-in, recovery codes and assisted recovery retain their
   existing purposes.
-- Assignment alerts are a separate optional consent. Only new assignments and
-  transfers to another active, consenting assignee queue a WhatsApp alert.
-  Messages contain report type, institution/branch, assigned and due dates,
-  a masked applicant label and a recipient-bound sign-in link. The applicant's
-  full name, task code, property, financial information and notes stay in ValuX.
-- My Account allows a verified number to be replaced using a fresh authenticator
-  code and a verification code to the new number. Verification replaces the old
-  number and requires fresh consent to resume alerts. Opting out in the app,
-  through WhatsApp, or via the operator cancels queued alerts while preserving
-  account access and in-app notifications. Replying STOP through WhatsApp
-  sends one confirmation that WhatsApp alerts are turned off and can be
-  re-enabled in My Account. Provider failures do not undo task
-  changes.
+- Verifying a WhatsApp number covers number ownership only without a separate
+  alert checkbox during verification; once a number is verified, assignment
+  alerts start enabled. Only new assignments and transfers to another active
+  assignee with alerts enabled queue a WhatsApp alert. Messages contain report
+  type, institution/branch, assigned and due dates, a masked applicant label and
+  a recipient-bound sign-in link. The applicant's full name, task code,
+  property, financial information and notes stay in ValuX.
+- Once a number is verified, My Account provides an On/Off toggle to turn
+  assignment alerts off or back on for that verified number without
+  re-verifying the number or entering an authenticator code. My Account also
+  allows the verified number to be replaced using a fresh authenticator code
+  and a verification code to the new number (replacing the number keeps alerts
+  enabled once verified). Turning alerts off in the app, through WhatsApp, or
+  via the operator cancels queued alerts while preserving the verified number,
+  account access and in-app notifications. Replying STOP through WhatsApp sends
+  one confirmation that WhatsApp alerts are turned off and can be re-enabled in
+  My Account. Provider failures do not undo task changes.
 
 ## 9. Current deferred scope
 

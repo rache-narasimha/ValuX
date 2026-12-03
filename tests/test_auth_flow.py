@@ -115,8 +115,8 @@ def whatsapp_code(number):
     return code
 
 
-def verify_whatsapp(browser, number, *, alerts, authenticator=None):
-    payload = {"number": number, "alerts": alerts, "requestCode": True}
+def verify_whatsapp(browser, number, *, authenticator=None):
+    payload = {"number": number, "requestCode": True}
     if authenticator:
         payload["authenticator"] = authenticator
     result = browser.post("/api/auth/whatsapp/start", payload)
@@ -129,7 +129,7 @@ def verify_whatsapp(browser, number, *, alerts, authenticator=None):
     assert browser.post("/api/auth/whatsapp/confirm", {"code": code})["next"] == "complete"
     browser.post("/api/auth/whatsapp/confirm", {"code": code}, expected=400)
     state = browser.get_json("/api/auth/whatsapp")
-    assert state["verified"] and state["ending"] == number[-4:] and state["alerts"] is alerts
+    assert state["verified"] and state["ending"] == number[-4:] and state["alerts"] is True
     assert number not in json.dumps(state)
 
 
@@ -165,13 +165,18 @@ def verify_existing_whatsapp():
     mobile = Browser()
     mobile.context()
     assert mobile.post("/api/auth/login", {"identifier": number, "password": password}, expected=401)["code"] == "invalid_credentials"
-    verify_whatsapp(browser, number, alerts=False)
+    verify_whatsapp(browser, number)
     assert browser.get_json("/api/auth/me")["user"]["userId"] == login
 
     formatted_number = f"+1 (202) 555-{number[-4:]}"
     mobile = sign_in_with_mobile(formatted_number, password, secret)
     assert mobile.get_json("/api/auth/me")["user"]["userId"] == login
+    assert mobile.get_json("/api/auth/whatsapp")["alerts"] is True
+    assert mobile.post("/api/auth/whatsapp/opt-out", {})["alerts"] is False
     assert mobile.get_json("/api/auth/whatsapp")["alerts"] is False
+    assert mobile.post("/api/auth/whatsapp/opt-in", {})["alerts"] is True
+    assert mobile.get_json("/api/auth/whatsapp")["alerts"] is True
+    assert mobile.post("/api/auth/whatsapp/opt-out", {})["alerts"] is False
     mobile.post("/api/auth/logout", {})
     mobile.context()
 
@@ -210,7 +215,8 @@ def activate(role: str):
     if whatsapp_config.REQUIRE_VERIFICATION:
         assert verified["signedIn"] is False and verified["next"] == "whatsapp_setup"
         assert browser.get_error("/api/auth/me", 401)["code"] == "whatsapp_required"
-        verify_whatsapp(browser, test_number(0 if role == "father" else 1), alerts=role == "father")
+        assert browser.post("/api/auth/whatsapp/opt-in", {}, expected=403)["code"] == "forbidden"
+        verify_whatsapp(browser, test_number(0 if role == "father" else 1))
     else:
         assert verified["signedIn"] is True
     assert browser.get_json("/api/auth/me")["user"]["role"] == role
@@ -244,11 +250,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 try:
     father, father_id, father_email, father_password, recovery_codes = activate("father")
     if whatsapp_config.REQUIRE_VERIFICATION:
-        father.post("/api/auth/whatsapp/opt-out", {})
+        assert father.post("/api/auth/whatsapp/opt-out", {})["alerts"] is False
         assert father.get_json("/api/auth/whatsapp")["alerts"] is False
         assert father.get_json("/api/auth/me")["user"]["role"] == "father"
         mobile = sign_in_with_mobile(test_number(0), father_password, current_totp_secret(father_id))
         assert mobile.get_json("/api/auth/whatsapp")["alerts"] is False
+        assert mobile.post("/api/auth/whatsapp/opt-in", {})["alerts"] is True
+        assert mobile.get_json("/api/auth/whatsapp")["alerts"] is True
         mobile.post("/api/auth/logout", {})
         with connection() as database:
             database.execute(
@@ -257,10 +265,10 @@ try:
             )
         replacement_number = f"+120255501{90 + TEST_NUMBER_SEED % 10}"
         father.post("/api/auth/whatsapp/start", {
-            "number": replacement_number, "requestCode": True, "alerts": True, "authenticator": "invalid",
+            "number": replacement_number, "requestCode": True, "authenticator": "invalid",
         }, expected=400)
         verify_whatsapp(
-            father, replacement_number, alerts=True, authenticator=security.totp_code(current_totp_secret(father_id)),
+            father, replacement_number, authenticator=security.totp_code(current_totp_secret(father_id)),
         )
         mobile = Browser()
         mobile.context()

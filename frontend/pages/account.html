@@ -45,12 +45,19 @@
       <section id="whatsapp-settings" class="work-card account-card account-whatsapp-card" aria-labelledby="whatsapp-heading" hidden>
         <h2 id="whatsapp-heading">WhatsApp assignment alerts</h2>
         <p id="whatsapp-status" class="field-help"></p>
-        <button id="whatsapp-change" type="button" class="secondary">Manage number</button>
-        <button id="whatsapp-stop" type="button" class="secondary" hidden>Turn off alerts</button>
+        <div class="account-whatsapp-controls">
+          <div id="whatsapp-alerts-row" class="whatsapp-alerts-row" hidden>
+            <span id="whatsapp-alerts-label">Assignment alerts</span>
+            <button id="whatsapp-alerts-toggle" type="button" role="switch" aria-checked="false" aria-labelledby="whatsapp-alerts-label" class="whatsapp-alerts-toggle">
+              <span class="whatsapp-toggle-track" aria-hidden="true"></span>
+              <span id="whatsapp-alerts-state">Off</span>
+            </button>
+          </div>
+          <button id="whatsapp-change" type="button" class="secondary">Manage number</button>
+        </div>
         <form id="whatsapp-number-form" class="account-password-form" hidden>
           <label>WhatsApp number with country code<input name="number" type="tel" autocomplete="tel" maxlength="28" required placeholder="+91" value="+91" /></label>
           <label>Authenticator code<input name="authenticator" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required /></label>
-          <label class="whatsapp-opt-in"><input name="alerts" type="checkbox" /> Send SLN assignment alerts to this number on WhatsApp.</label>
           <p class="field-help">Sending the code requests one WhatsApp message. We switch numbers only after verification.</p>
           <button type="submit" class="primary">Send verification code</button>
         </form>
