@@ -608,8 +608,9 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   Current and legacy uploaded workbooks remain readable for component extraction.
 - Estimation main details and table text use at least 12-point fonts;
   credentials/secondary text below the valuer's name use at least 11 points.
-  Larger headings retain their sizes. Wrapping, row heights and page breaks
-  accommodate the text while preserving the table structure and all details.
+  Larger headings retain their sizes. Wrapping and row heights accommodate
+  the text while preserving the table structure and all details. Exported
+  estimates use A4 landscape fitted to one page wide, with automatic pagination.
 - Optional plinth areas in sft. are entered per component/floor worksheet,
   including the total area of all floors represented on a typical sheet. Report
   Setup and both Abstract layouts have no Overall Plinth Area field or aggregate
@@ -907,7 +908,9 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Powered by ValuX uses the login wordmark's typography and original navy/orange
   colours. Collapsed sidebars display the original-colour ValuX logo instead;
   the dashboard also displays the full branding at its content footer while
-  its application sidebar is collapsed.
+  its application sidebar is collapsed. Clicking empty space in the application
+  or report sidebar toggles it. On mobile, tapping empty space closes the open
+  application drawer. Navigation and other controls keep their own actions.
 - The shared top header uses a pale blue-grey background in light mode and
   muted slate in dark mode. It has My Account and a notification bell beside
   the icon-only appearance control, which is labelled for assistive technology.

@@ -168,6 +168,15 @@
     header.innerHTML = headerMarkup(report);
   }
 
+  function installSidebarBackground(sidebar, toggle) {
+    sidebar.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
+      if (event.target.matches("aside, nav, .assignment-navigation, .assignment-subnav, .sidebar-brand-mobile, .report-tools, .powered-by, .example-controls")) {
+        toggle();
+      }
+    });
+  }
+
   function installSidebar() {
     if (!document.body.classList.contains("workflow-page")) return;
     let shell = document.querySelector(".app-shell");
@@ -225,7 +234,12 @@
     });
 
     mobileButton?.addEventListener("click", () => document.body.classList.toggle("sidebar-mobile-open"));
-    sidebar.querySelector(".sidebar-mobile-close")?.addEventListener("click", () => { closeMobile(); mobileButton?.focus(); });
+    const mobileClose = sidebar.querySelector(".sidebar-mobile-close");
+    mobileClose.addEventListener("click", () => { closeMobile(); mobileButton?.focus(); });
+    installSidebarBackground(sidebar, () => {
+      const visibleToggle = window.matchMedia("(max-width: 900px)").matches ? mobileClose : toggle;
+      visibleToggle.click();
+    });
     sidebar.addEventListener("click", (event) => { if (event.target.closest("a")) closeMobile(); });
     document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMobile(); });
   }
@@ -267,7 +281,7 @@
     });
   }
 
-  window.AppShell = { install, icons, updateUser };
+  window.AppShell = { install, icons, updateUser, installSidebarBackground };
   window.addEventListener("sln:tasks-changed", (event) => {
     if (!event.detail?.initialDashboardSummary || !durableSummary) refreshSummary();
   });

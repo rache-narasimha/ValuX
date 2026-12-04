@@ -26,6 +26,7 @@
       localStorage.setItem(STORAGE_KEY, String(collapsed));
       apply(collapsed);
     });
+    window.AppShell?.installSidebarBackground(aside, () => button.click());
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", install);

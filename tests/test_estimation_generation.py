@@ -344,6 +344,7 @@ def assert_a4_print_layout(generate):
             assert sheet.page_setup.scale is None
             assert sheet.sheet_properties.pageSetUpPr.fitToPage is True
             assert sheet.print_options.horizontalCentered is True
+            assert not sheet.row_breaks.brk and not sheet.col_breaks.brk, sheet.title
             assert sheet.print_area.endswith(f"$A$1:$L${sheet.max_row}"), sheet.print_area
 
 

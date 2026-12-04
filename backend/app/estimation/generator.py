@@ -21,7 +21,6 @@ from typing import Any, Mapping, MutableMapping, Sequence
 
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
-from openpyxl.worksheet.pagebreak import Break, RowBreak
 from openpyxl.formula import Tokenizer
 from openpyxl.styles import Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter, range_boundaries
@@ -1416,6 +1415,9 @@ def _apply_a4_print_layout(ws: Worksheet) -> None:
     ws.page_setup.fitToHeight = 0
     ws.page_setup.scale = None
     ws.sheet_properties.pageSetUpPr.fitToPage = True
+    # Let the print engine paginate at its actual paper size and scale.
+    ws.row_breaks.brk.clear()
+    ws.col_breaks.brk.clear()
     ws.page_margins.left = 0.25
     ws.page_margins.right = 0.25
     ws.page_margins.top = 0.35
@@ -1463,7 +1465,7 @@ def _wrapped_estimation_height(text: str, size: float, bold: bool, width: float)
     return lines * size * 1.2 + 6
 
 
-def _readable_estimation_layout(ws: Worksheet, ending_start: int) -> None:
+def _readable_estimation_layout(ws: Worksheet) -> None:
     """Raise printed text without squeezing the twelve-column reference layout."""
     # The master uses long runs of spaces to position its phone number. At
     # readable font sizes that pushes it outside the merged header cell.
@@ -1488,8 +1490,7 @@ def _readable_estimation_layout(ws: Worksheet, ending_start: int) -> None:
         if ratio > 1:
             height = ws.row_dimensions[row[0].row].height or 15
             ws.row_dimensions[row[0].row].height = max(20, height * ratio)
-    # Reclaim blank header padding before moving an entire first measurement
-    # item to another page. Merged work/applicant fields are fitted below.
+    # Keep blank header rows compact. Merged work/applicant fields are fitted below.
     for number in range(4, 16):
         if not any(ws.cell(number, column).value is not None for column in range(1, 13)):
             ws.row_dimensions[number].height = min(ws.row_dimensions[number].height or 15, 6)
@@ -1507,25 +1508,6 @@ def _readable_estimation_layout(ws: Worksheet, ending_start: int) -> None:
             current = sum(ws.row_dimensions[number].height or 15 for number in range(cell.row, last_row + 1))
             if required > current:
                 ws.row_dimensions[cell.row].height = (ws.row_dimensions[cell.row].height or 15) + required - current
-    # Keep each item together when it fits, and keep the final amounts/footer
-    # together rather than producing a signature-only page.
-    first = 14 if ws.row_dimensions[1].hidden else 1
-    item_starts = [r for r in range(17, ending_start)
-                   if _numeric(ws.cell(r, 1).value) is not None
-                   or re.fullmatch(r"[b-z]", str(ws.cell(r, 1).value or ""))]
-    if item_starts and item_starts[0] == 17 and str(ws.cell(16, 1).value or "").startswith("S.No"):
-        item_starts[0] = 16
-    starts = [first, *item_starts, ending_start, ws.max_row + 1]
-    starts = sorted(set(starts))
-    available = 595.28 - 72 * (ws.page_margins.top + ws.page_margins.bottom)
-    ws.row_breaks = RowBreak()
-    used = 0
-    for start, end in zip(starts, starts[1:]):
-        height = sum(0 if ws.row_dimensions[r].hidden else ws.row_dimensions[r].height or 15 for r in range(start, end))
-        if used and height <= available and used + height > available:
-            ws.row_breaks.append(Break(id=start - 1))
-            used = 0
-        used = (used + height) % available
 
 
 def _append_compact_abstract(
@@ -1709,9 +1691,7 @@ def generate_estimation_workbook(
                 if cell.data_type == "f" or (cell.data_type == "n" and cell.value is not None):
                     cell.number_format = "#,##0.00"
         _apply_a4_print_layout(worksheet)
-        ending_start = results[worksheet.title].total_row if worksheet.title in results else next(
-            (r for r in range(16, worksheet.max_row + 1) if str(worksheet.cell(r, 1).value or "").startswith("(Rupees")), worksheet.max_row) - 1
-        _readable_estimation_layout(worksheet, ending_start)
+        _readable_estimation_layout(worksheet)
     workbook.active = 0
 
     output = BytesIO()
