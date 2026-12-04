@@ -19,6 +19,7 @@ from ..auth.database import connection
 from ..estimation.presentation import industrial_centre_line
 from ..valuation.config import OUTPUT_DIR
 from ..valuation.config import AGRICULTURAL_TEMPLATE, APP_ROOT, TEMPLATE
+from ..valuation.formatting import general_classification_values
 from ..workflow import service as workflow_service
 from . import object_storage
 
@@ -386,6 +387,8 @@ def lock_task_report_payload(task: dict[str, Any], payload: dict[str, Any]) -> d
     if task.get("report_key") in {"valuation-general", "valuation-agricultural"} and isinstance(payload, dict):
         values = payload.get("values")
         if isinstance(values, dict):
+            if task["report_key"] == "valuation-general":
+                values = general_classification_values(values)
             payload = {
                 **payload,
                 "values": {
@@ -684,6 +687,9 @@ def save_draft(task_code: str, values: dict[str, Any], session: dict[str, Any]) 
                 """,
                 (task["id"], report_key, schema_version, Jsonb(normalized), new_revision, actor["id"], input_fingerprint),
             )
+            if actor["role"] == "father" and task.get("assignee_user_id") not in {None, actor["id"]}:
+                changed_fields = _changed_report_fields((current or {}).get("payload"), normalized, report_key)
+                workflow_service.record_ceo_change(database, task, actor, changed_fields)
             tracked_artifact_type = None
             if task["report_key"] == "estimation":
                 tracked_artifact_type = "estimation_xlsx"
@@ -836,6 +842,12 @@ def report_input_fingerprint(
     template_version: str = "1",
 ) -> str:
     """Return a stable identity for inputs that affect the retained report."""
+    report_input = _report_inputs(payload, report_key, schema_version, template_version)
+    encoded = json.dumps(report_input, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _report_inputs(payload, report_key, schema_version="1", template_version="1"):
     source = payload if isinstance(payload, dict) else {}
     identity = {
         "reportKey": report_key,
@@ -885,8 +897,50 @@ def report_input_fingerprint(
             report_input["uploadType"] = _text(source["uploadType"])
         if source.get("preparationRevision"):
             report_input["preparationRevision"] = source["preparationRevision"]
-    encoded = json.dumps(report_input, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return report_input
+
+
+def _changed_report_fields(previous, current, report_key):
+    old = _report_inputs(previous, report_key)
+    new = _report_inputs(current, report_key)
+    for inputs, payload in ((old, previous), (new, current)):
+        inputs["preparationMethod"] = (payload or {}).get("preparationMethod") or None
+    changed = []
+
+    def add_changes(before, after, prefix=""):
+        for key in sorted(before.keys() | after.keys()):
+            if key in {"reportKey", "schemaVersion", "templateVersion", "preparationRevision"}:
+                continue
+            old_value, new_value = before.get(key), after.get(key)
+            if old_value == new_value or (old_value in (None, "", [], {}) and new_value in (None, "", [], {})):
+                continue
+            field = f"{prefix}.{key}" if prefix else key
+            if key in {"values", "details", "bank"} and all(
+                value is None or isinstance(value, dict) for value in (old_value, new_value)
+            ):
+                add_changes(old_value or {}, new_value or {}, "" if key == "values" else field)
+            else:
+                changed.append(field)
+
+    add_changes(old, new)
+    if not changed:
+        return []
+    labels = {"photos": "site photographs", "map": "location map", "components": "report components",
+              "preparationMethod": "preparation method", "uploadType": "upload type"}
+    if report_key in {"valuation-general", "valuation-agricultural"}:
+        from ..valuation.schemas import agricultural_schema_payload, schema_payload
+
+        schema = schema_payload() if report_key == "valuation-general" else agricultural_schema_payload()
+        for field in [*schema.get("setup_fields", []), *schema["fields"]]:
+            labels[field["id"]] = re.sub(r"^\d+(?:\([a-z]\))?[.)]?\s+", "", field["label"]).lower()
+    names = []
+    for key in changed:
+        label = labels.get(key)
+        if not label:
+            spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", key)
+            label = spaced.replace(".", " ").replace("_", " ").lower()
+        names.append(label)
+    return list(dict.fromkeys(names))
 
 
 def _decimal(value: Any) -> Decimal:

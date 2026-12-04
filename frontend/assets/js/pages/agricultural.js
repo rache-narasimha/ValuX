@@ -10,6 +10,7 @@ const state = {
   previewReady: false,
   previewId: null,
   preparationMethod: "",
+  matchedSiteFields: {},
   sectionPlan: [],
   generatedChangeAcknowledged: false,
   processing: false,
@@ -461,6 +462,7 @@ async function persistDraftNow() {
     values: collectValues(),
     postalAddressMode: addressAutofill?.mode || undefined,
     exampleFill: exampleAssistance?.serialize(),
+    matchedSiteFields: state.matchedSiteFields,
     preparationMethod: state.preparationMethod,
     uploadType: byId("valuation-upload-type")?.value || "",
     practiceOffline: state.practiceOffline || null,
@@ -499,7 +501,7 @@ function wireInputs() {
       "#agricultural-form input,#agricultural-form select,#agricultural-form textarea",
     )
     .forEach((input) => {
-      if (input.type === "file" || input.readOnly || input.dataset.preparationMethod || input.dataset.wired)
+      if (input.type === "file" || input.hasAttribute("data-site-match") || input.readOnly || input.dataset.preparationMethod || input.dataset.wired)
         return;
       input.dataset.wired = "1";
       input.addEventListener("focus", () => {
@@ -602,7 +604,9 @@ async function init() {
       );
       const groups = [...new Set(fields.map((field) => field.group))];
       groups.forEach((group) => {
-        const block = ValuxUI.valuationGroup(group);
+        const matchGroup = { "Property boundaries": "boundaries", "Site dimensions": "dimensions" }[group];
+        const block = ValuxUI.valuationGroup(group, false, Boolean(matchGroup));
+        if (matchGroup) block.dataset.siteMatchGroup = matchGroup;
         fields
           .filter((field) => field.group === group)
           .forEach((field) =>
@@ -641,6 +645,17 @@ async function init() {
     if (draft?.values && Object.values(draft.values).some((value) => String(value ?? "").trim()))
       byId("status").textContent = "Draft restored";
   } else applyInstitutionOptions();
+  document.querySelectorAll("[data-site-match-group]").forEach((block) => {
+    const group = block.dataset.siteMatchGroup;
+    const fieldType = group === "boundaries" ? "boundary" : "dimension";
+    const pairs = ["north", "south", "east", "west"].map(direction =>
+      ["deed", "actual"].map(side => byId(["property." + fieldType, side, direction].join("_"))),
+    );
+    ValuationSiteMatch.install(block, pairs, {
+      saved: draft?.matchedSiteFields?.[group], matchedGroups: state.matchedSiteFields,
+      beforeEdit: confirmReportInvalidation, markDirty, saveDraft, examples: () => exampleAssistance,
+    });
+  });
   calculations.restore(initialValues);
   addressAutofill = ValuationWriting.installAddress(byId("agricultural-form"), "agricultural", draft?.postalAddressMode, {
     beforeEdit: confirmReportInvalidation,
@@ -656,7 +671,7 @@ async function init() {
     saved: draft?.exampleFill,
     savedValues: initialValues,
     assignmentFields: new Set(Object.keys(linkedTaskValues())),
-    available: () => state.preparationMethod === "online",
+    available: () => state.preparationMethod !== "offline",
     beforeEdit: confirmReportInvalidation,
     afterBulk: (changed) => {
       if (changed.length) {

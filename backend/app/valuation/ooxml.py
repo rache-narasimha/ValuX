@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from lxml import etree
 
 from .config import NS, qn
-from .formatting import document_indexes, floor_indexes
+from .formatting import OPEN_SITE_LABELS, document_indexes, floor_indexes
 from .narrative import NUMBERING_PART, WordNarrative
 
 def replace_sdt_text(sdt, value):
@@ -213,8 +213,16 @@ def prepare_floor_rows(root, values):
 
 def prepare_plot_sections(root, values):
     """Omit building-only blocks without renumbering the bank's remaining parts."""
-    if not str(values.get("property.category", "")).endswith("_plot"):
+    label = OPEN_SITE_LABELS.get(values.get("property.category"))
+    if not label:
         return
+    for paragraph in root.xpath("./w:body/w:p", namespaces=NS):
+        nodes = paragraph.xpath(".//w:t", namespaces=NS)
+        if "".join(node.text or "" for node in nodes) == "Valuation Report (Land and Building)":
+            for node in nodes:
+                if "Land and Building" in (node.text or ""):
+                    node.text = node.text.replace("Land and Building", label)
+            break
     for table in root.xpath("./w:body/w:tbl", namespaces=NS):
         tags = table.xpath(".//w:tag/@w:val", namespaces=NS)
         if any(tag.startswith(("building.", "construction.")) for tag in tags):

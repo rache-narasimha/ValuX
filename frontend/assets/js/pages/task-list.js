@@ -3,6 +3,8 @@
   "use strict";
 
   const PAGE_SIZE = 10;
+  const MY_ASSIGNMENTS = "assigned-to-me";
+  const myAssigneeId = WorkflowAccess.currentUser().databaseId;
   const FEE_RECORDED = "fee-recorded";
   const list = document.getElementById("task-list");
   const loadMore = document.getElementById("load-more");
@@ -84,6 +86,7 @@
     }
     window.ValuxAssignmentFilters.populateStatuses(fields.status, TaskStore.STATUSES);
     fields.assignee.innerHTML = '<option value="">Everyone</option>';
+    fields.assignee.add(new Option("Me", MY_ASSIGNMENTS));
     TaskStore.EMPLOYEES.forEach((employee) => fields.assignee.add(new Option(employee.name, employee.name)));
     fields.institution.add(new Option("All banks", "type:Bank"));
     fields.institution.add(new Option("All NBFCs", "type:NBFC"));
@@ -111,7 +114,7 @@
     fields.period.value = initial.get("period") || "";
     fields.status.value = initial.get("status") || "";
     dateBasis = initial.get("dateBasis") === "status" && TaskStore.STATUS_DATE_FIELDS[fields.status.value] ? "status" : "assigned";
-    fields.assignee.value = initial.get("assignee") || "";
+    fields.assignee.value = initial.get("assignedToMe") === "1" ? MY_ASSIGNMENTS : initial.get("assignee") || "";
     fields.holdReason.value = initial.get("holdReason") || "";
     fields.payment.value = initial.get("payment") || "";
     if (fields.payment.selectedIndex < 0) fields.payment.value = "";
@@ -145,6 +148,7 @@
 
     const dashboard = document.getElementById("tasks-dashboard-link");
     const params = new URLSearchParams();
+    if (fields.assignee.value === MY_ASSIGNMENTS) params.set("assignedToMe", "1");
     if (selectedValuationType()) params.set("valuationType", selectedValuationType());
     if (basis === "status") params.set("dateBasis", basis);
     if (params.size || fields.period.value) {
@@ -200,7 +204,8 @@
       ["valuationType", selectedValuationType()], ["dateBasis", selectedDateBasis() === "status" ? "status" : ""],
       ["institutionType", selectedInstitutionType()], ["institutionScope", activeInstitutionScope ? "active" : ""],
       ["period", fields.period.value], ["status", fields.status.value],
-      ["assignee", fields.assignee.value], ["holdReason", fields.holdReason.value],
+      ["assignee", fields.assignee.value === MY_ASSIGNMENTS ? "" : fields.assignee.value],
+      ["assignedToMe", fields.assignee.value === MY_ASSIGNMENTS ? "1" : ""], ["holdReason", fields.holdReason.value],
       ["payment", fields.payment.value], ["search", fields.search.value], ["limit", limit],
       ["periodReference", periodReference],
     ]);
@@ -213,7 +218,7 @@
     if (fields.institution.value) parts.push(`Institution: ${fields.institution.options[fields.institution.selectedIndex]?.textContent || fields.institution.value}`);
     if (fields.period.value) parts.push(`${periodBasisLabel()}: ${InstitutionMetrics.periodLabel(fields.period.value, periodReference)}`);
     if (fields.status.value) parts.push(`Status: ${fields.status.value}`);
-    if (fields.assignee.value) parts.push(`Assigned to: ${fields.assignee.value}`);
+    if (fields.assignee.value) parts.push(`Assigned to: ${fields.assignee.selectedOptions[0].textContent}`);
     if (fields.holdReason.value) parts.push(`On hold: ${fields.holdReason.value}`);
     if (fields.preparationSource.value) parts.push(`Preparation: ${fields.preparationSource.selectedOptions[0].textContent}`);
     if (fields.payment.value) parts.push(`Payment: ${fields.payment.selectedOptions[0].textContent}`);
@@ -236,7 +241,7 @@
     const section = paymentView ? "Payments" : "Assignments";
     let status = options.status;
     if (!status && !paymentView && !report && !institution && !payment && !period && !preparation) {
-      status = options.search.trim() || options.assignee || options.holdReason ? "Filtered" : "All";
+      status = options.search.trim() || options.assignee || options.assignedToMe || options.holdReason ? "Filtered" : "All";
     }
     const basis = options.period && options.dateBasis === "status" ? `${options.status} Date` : "";
     const parts = ["ValuX", status, report, section, institution, payment, basis, period, preparation];
@@ -351,6 +356,7 @@
   }
 
   function queryCachedTasks(options = queryOptions()) {
+    if (options.assignedToMe) options = { ...options, assigneeId: myAssigneeId || "unavailable" };
     if (options.payment !== FEE_RECORDED) return TaskStore.query(options);
     const tasks = paymentScopeTasks({ ...options, payment: "" }).filter((task) => TaskStore.paymentSummary(task).basis !== null);
     const { limit } = options;
@@ -366,7 +372,7 @@
     const { group, institution: institutionCode, institutionType, period, valuationType } = queryOptions();
     const tasks = paymentView
       ? paymentScopeTasks({ group, institution: institutionCode, institutionType, period, valuationType })
-      : TaskStore.query(queryOptions(Number.MAX_SAFE_INTEGER)).items;
+      : queryCachedTasks(queryOptions(Number.MAX_SAFE_INTEGER)).items;
     const workflowChart = document.getElementById("institution-workflow-mix");
     const paymentChart = document.getElementById("institution-payment-summary");
     host.classList.toggle("is-payment-view", Boolean(paymentView));
@@ -454,7 +460,9 @@
     if (selectedDateBasis() === "status") params.set("dateBasis", "status");
     if (activeInstitutionScope) params.set("institutionScope", "active");
     if (fields.period.value) params.set("periodReference", isoDate(periodReference));
-    ["institution", "period", "status", "assignee", "holdReason", "payment", "preparationSource"].forEach((key) => {
+    if (fields.assignee.value === MY_ASSIGNMENTS) params.set("assignedToMe", "1");
+    else if (fields.assignee.value) params.set("assignee", fields.assignee.value);
+    ["institution", "period", "status", "holdReason", "payment", "preparationSource"].forEach((key) => {
       if (fields[key].value) params.set(key, fields[key].value);
     });
     if (fields.search.value.trim()) params.set("search", fields.search.value.trim());

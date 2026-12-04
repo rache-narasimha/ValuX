@@ -261,6 +261,7 @@
       if (options.group && options.group !== "all" && task.reportGroup !== options.group) return false;
       if (["valuation", "revaluation"].includes(options.group) && options.valuationType && task.reportKey !== `valuation-${options.valuationType}`) return false;
       if (options.status && task.status !== options.status) return false;
+      if (options.assigneeId && task.assigneeId !== options.assigneeId) return false;
       if (options.assignee && task.assignee !== options.assignee) return false;
       if (options.holdReason && task.holdReason !== options.holdReason) return false;
       if (collectionPair && (task.status === "Cancelled" || !activeTypes.has(task.institutionCode))) return false;

@@ -12,7 +12,7 @@ from lxml import etree
 from .calculations import agricultural_replacements, calculated_replacements
 from .cover import add_construction_notes
 from .config import AGRICULTURAL_TEMPLATE, NS, TEMPLATE, qn
-from .formatting import valuation_amount_in_words, document_indexes, normalized_document_values
+from .formatting import general_classification_values, valuation_amount_in_words, document_indexes, normalized_document_values
 from .media import insert_uploaded_media
 from .narrative import NUMBERING_PART, WordNarrative, formatted_fields
 from .ooxml import (
@@ -250,7 +250,7 @@ def generate_docx(values, output_path, photos=None, map_image=None, *, revaluati
 
 
 def _generate_general_docx(values, output_path, photos=None, map_image=None, *, blank=False, revaluation=False):
-    values = normalized_document_values(values)
+    values = normalized_document_values(general_classification_values(values))
     replacements, pmv_text, realizable_text, distress_text = calculated_replacements(values)
     replacements.update({
         "BANK_NAME": values.get("bank.name", ""),

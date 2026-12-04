@@ -257,12 +257,14 @@ function addSubgroup(panel, label, fields, group) {
     if (fillablePrefix && f.id.startsWith(fillablePrefix)) control.querySelector("input")?.setAttribute("data-arithmetic-optional", "");
     block.querySelector(".grid").append(control);
   });
-  block.querySelector(".fill-included")?.addEventListener("click", () => {
+  const fillButton = block.querySelector(".fill-included");
+  fillButton?.addEventListener("click", () => {
+    const fillValue = isOpenSite() ? "N/A" : "Included";
     if (!confirmReportInvalidation()) return;
     fields.filter((field) => field.id.startsWith(fillablePrefix)).forEach((field) => {
       const input = byId(field.id);
       if (input && !input.value.trim()) {
-        input.value = "Included";
+        input.value = fillValue;
         calculateAll(input.id);
       }
     });
@@ -274,83 +276,6 @@ function addSubgroup(panel, label, fields, group) {
     block.dataset.siteMatchGroup = group;
   }
   panel.append(block);
-}
-function addSiteMatchControl(block, saved) {
-  if (ReportData.readOnly) return;
-  const group = block.dataset.siteMatchGroup;
-  const fieldType = group === "boundaries" ? "boundary" : "dimension";
-  const pairs = ["north", "south", "east", "west"].map((direction) =>
-    ["deed", "actual"].map((side) => block.querySelector(`[name="property.${fieldType}.${direction}.${side}"]`)),
-  );
-  if (pairs.some((pair) => pair.some((input) => !input))) return;
-
-  const label = document.createElement("label");
-  label.className = "site-match-control";
-  label.innerHTML = '<input type="checkbox" data-site-match> Deed and actual match';
-  const toggle = label.querySelector("input");
-  const message = document.createElement("p");
-  message.className = "hint site-match-message";
-  message.setAttribute("role", "status");
-  block.querySelector(".subgroup-heading").append(label);
-  block.querySelector(".grid").before(message);
-
-  function updateMessage(text) {
-    message.textContent = text;
-    message.hidden = !text;
-  }
-
-  toggle.checked = saved === true && pairs.every(([deed, actual]) => deed.value === actual.value);
-  if (toggle.checked) {
-    state.matchedSiteFields[group] = true;
-    pairs.forEach(([, actual]) => FormTabOrder.mark(actual));
-  }
-  updateMessage(toggle.checked ? "Edit either column to update both." : "");
-
-  toggle.addEventListener("change", () => {
-    if (!toggle.checked) {
-      delete state.matchedSiteFields[group];
-      pairs.flat().forEach((input) => FormTabOrder.mark(input, false));
-      updateMessage("");
-      exampleAssistance?.refresh();
-      saveDraft();
-      return;
-    }
-    if (pairs.some(([deed, actual]) => deed.value.trim() && actual.value.trim() && deed.value !== actual.value)) {
-      toggle.checked = false;
-      updateMessage("Some deed and actual values differ. Make those pairs match before linking the columns.");
-      return;
-    }
-    const needsCopy = pairs.some(([deed, actual]) => deed.value !== actual.value);
-    if (needsCopy && !confirmReportInvalidation()) {
-      toggle.checked = false;
-      return;
-    }
-    for (const [deed, actual] of pairs) {
-      const [source, target] = deed.value.trim() ? [deed, actual] : [actual, deed];
-      target.value = source.value;
-      FormTabOrder.mark(source, false);
-      FormTabOrder.mark(target);
-    }
-    state.matchedSiteFields[group] = true;
-    pairs.flat().forEach((field) => exampleAssistance?.forget(field));
-    updateMessage("Edit either column to update both.");
-    exampleAssistance?.refresh();
-    if (needsCopy) markDirty();
-    saveDraft();
-  });
-
-  function mirror(source, target) {
-    if (!toggle.checked) return;
-    target.value = source.value;
-    exampleAssistance?.forget(target);
-    FormTabOrder.mark(source, false);
-    FormTabOrder.mark(target);
-  }
-
-  for (const [deed, actual] of pairs) {
-    deed.addEventListener("input", () => mirror(deed, actual));
-    actual.addEventListener("input", () => mirror(actual, deed));
-  }
 }
 function addLandCalculator(panel) {
   const block = document.createElement("section");
@@ -766,6 +691,10 @@ async function restoreDraft() {
     return null;
   }
 }
+function isOpenSite(category = byId("property.category")?.value) {
+  return category?.endsWith("_plot") === true;
+}
+
 function applyRules() {
   const category = byId("property.category")?.value || "",
     hasBuilding = category.includes("land_building"),
@@ -785,6 +714,24 @@ function applyRules() {
       if (!control.dataset.preparationMethod) control.disabled = !finalVisible || control.dataset.practiceSubmitted === "true" || control.dataset.assignmentLocked === "true";
     });
   });
+  if (!ReportData.readOnly) {
+    const status = byId("property.status");
+    if (status && isOpenSite(category)) {
+      status.value = "existing";
+      status.disabled = true;
+    }
+    const use = category.split("_")[0];
+    for (const kind of ["residential", "commercial", "industrial"]) {
+      const field = byId("property.area." + kind);
+      if (field && use) {
+        field.checked = kind === use;
+        field.disabled = true;
+      }
+    }
+    for (const button of document.querySelectorAll(".fill-included")) {
+      button.textContent = isOpenSite(category) ? "Fill blank items as N/A" : "Fill blank items as Included";
+    }
+  }
   ["preview-report", "generate-docx", "generate-pdf"].forEach((id) => byId(id).toggleAttribute("hidden", !online));
   const showSale = byId("sale_agreement.used")?.checked === true;
   document
@@ -821,6 +768,7 @@ function wireInputs() {
         });
       }
       i.addEventListener("input", () => {
+        if (i.id === "property.category") return;
         if (i.id === "institution.type") applyInstitutionOptions();
         addressAutofill?.changed(i.id);
         calculateAll(i.id);
@@ -986,7 +934,15 @@ async function init() {
       byId("status").textContent = "Draft restored";
   } else applyInstitutionOptions();
   document.querySelectorAll("[data-site-match-group]").forEach((block) => {
-    addSiteMatchControl(block, draft?.matchedSiteFields?.[block.dataset.siteMatchGroup]);
+    const group = block.dataset.siteMatchGroup;
+    const fieldType = group === "boundaries" ? "boundary" : "dimension";
+    const pairs = ["north", "south", "east", "west"].map(direction =>
+      ["deed", "actual"].map(side => byId(["property", fieldType, direction, side].join("."))),
+    );
+    ValuationSiteMatch.install(block, pairs, {
+      saved: draft?.matchedSiteFields?.[group], matchedGroups: state.matchedSiteFields,
+      beforeEdit: confirmReportInvalidation, markDirty, saveDraft, examples: () => exampleAssistance,
+    });
   });
   constructionSummary = ValuationConstruction.install(byId("floor-valuation-section"), {
     values: initialValues, getValues: collectValues, floorCount: () => state.floorCount,
@@ -1009,7 +965,7 @@ async function init() {
     saved: draft?.exampleFill,
     savedValues: initialValues,
     assignmentFields: new Set(Object.keys(linkedTaskValues())),
-    available: () => state.preparationMethod === "online",
+    available: () => state.preparationMethod !== "offline",
     beforeEdit: confirmReportInvalidation,
     updateSections: applyRules,
     afterBulk: (changed) => {

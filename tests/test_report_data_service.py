@@ -6,6 +6,7 @@ import base64
 import json
 import uuid
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import date, timedelta
 
 import psycopg
@@ -251,6 +252,22 @@ try:
         },
         employee,
     )
+    revised_payload = deepcopy(employee_offline_draft["payload"])
+    revised_payload["values"]["owner.details"] = f"Revised owner {suffix}"
+    edited_by_ceo = reports.save_draft(employee_offline["id"], {
+        "reportKey": "valuation-general", "revision": employee_offline_draft["revision"], "payload": revised_payload,
+    }, father)
+    edit_notes = [entry for entry in workflow.get_task(employee_offline["id"])["activity"] if entry["details"].get("automatic")]
+    assert len(edit_notes) == 1 and edit_notes[0]["details"]["changedFields"] == ["owner name, address and phone"]
+    assert database.execute(
+        "SELECT count(*) AS count FROM app.notifications WHERE activity_id = %s AND recipient_user_id = %s",
+        (edit_notes[0]["id"], employee_id),
+    ).fetchone()["count"] == 1
+    reports.save_draft(employee_offline["id"], {
+        "reportKey": "valuation-general", "revision": edited_by_ceo["revision"], "payload": revised_payload,
+    }, father)
+    assert len([entry for entry in workflow.get_task(employee_offline["id"])["activity"] if entry["details"].get("automatic")]) == 1
+
     employee_offline = reports.register_artifact(
         employee_offline["id"], employee, content=b"PK offline employee report", filename="employee-offline.docx",
         artifact_type="valuation_docx", source="uploaded",

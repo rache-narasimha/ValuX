@@ -22,6 +22,9 @@
 
   function title(value) {
     const categoryLabels = {
+      residential_plot: "Residential Open Site",
+      commercial_plot: "Commercial Open Site",
+      industrial_plot: "Industrial Open Site",
       residential_land_building: "Residential Land and Building",
       commercial_land_building: "Commercial Land and Building",
       industrial_land_building: "Industrial Land and Building",

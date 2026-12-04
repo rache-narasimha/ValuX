@@ -5,6 +5,7 @@ import hashlib
 import re
 
 from .config import AGRICULTURAL_SCHEMA, AGRICULTURAL_TEMPLATE, SCHEMA, TEMPLATE
+from .formatting import general_classification_values
 
 
 def _template_version(path):
@@ -59,6 +60,7 @@ def validate_report_values(report_key, values):
     if not isinstance(values, dict):
         raise ValueError("The report values are missing.")
     if report_key == "valuation-general":
+        values = general_classification_values(values)
         schema = schema_payload()
         fields = [*schema["setup_fields"], *schema["fields"]]
         legacy_dynamic = {

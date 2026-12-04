@@ -74,21 +74,31 @@
     if (!assignmentAccess()) return;
     const user = WorkflowAccess.currentUser();
     const assigning = task.status === "Unassigned";
-    const allowed = user.role === "father" || task.assignee === user.name
-      ? EmployeePicker.employees()
-      : EmployeePicker.employees().filter((employee) => employee.name === user.name);
+    const employees = EmployeePicker.employees();
+    const allowed = user.role === "father" || (user.databaseId && task.assigneeId === user.databaseId)
+      ? employees : employees.filter(employee => employee.id === user.userId);
     assigneePicker = EmployeePicker.mount(element("task-assignee-picker"), {
-      value: assigning ? "" : task.assignee,
+      value: assigning ? "" : task.assigneeId,
       required: true,
       allowed,
       label: assigning ? "Assign to" : "Transfer to",
     });
     element("assignment-modal-title").textContent = assigning ? "Assign task" : "Transfer task";
     element("assignment-modal-help").textContent = assigning
-      ? "Assignment starts the task In Progress. Add an acknowledgement or routing justification."
+      ? (user.role === "father" ? "A work note is optional when routing to an employee." : "Assignment starts the task In Progress. Add an acknowledgement.")
       : "Select the new employee and explain the transfer in the required work note.";
     element("assignment-submit").textContent = assigning ? "Assign task" : "Transfer task";
-    element("assignment-work-note").value = "";
+    const note = element("assignment-work-note");
+    note.value = "";
+    note.required = !assigning || user.role !== "father";
+    assigneePicker.input.addEventListener("change", () => {
+      try {
+        const selected = employees.find(employee => employee.id === assigneePicker.id());
+        note.required = !(assigning && user.role === "father" && selected?.role === "employee");
+      } catch (_error) {
+        note.required = false;
+      }
+    });
     element("assignment-error").hidden = true;
     openModal(assignmentModal);
   }

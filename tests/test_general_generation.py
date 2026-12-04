@@ -219,6 +219,7 @@ def main():
     plot_doc = Document(plot_path)
     plot_text = " ".join([p.text for p in plot_doc.paragraphs] +
                          [cell.text for table in plot_doc.tables for row in table.rows for cell in row.cells])
+    assert any(p.text == "Valuation Report (Residential Open Site)" for p in plot_doc.paragraphs)
     assert "Building Valuation" not in plot_text
     assert "Specifications of construction" not in plot_text
     assert not any(len(table.columns) == 9 for table in plot_doc.tables)

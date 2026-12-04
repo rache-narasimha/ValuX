@@ -8,28 +8,39 @@
     );
   }
 
+  function displayName(employee) {
+    const me = employee.id === window.WorkflowAccess?.currentUser().userId ? " (Me)" : "";
+    return employee.name + me;
+  }
+
   function display(employee) {
-    return employee ? `${employee.id} — ${employee.name}` : "";
+    return employee ? `${employee.id} — ${displayName(employee)}` : "";
   }
 
   function resolve(value) {
     const query = String(value || "").trim().toLowerCase();
-    return employees().find((employee) =>
-      [employee.id, employee.name, display(employee)].some((item) => item.toLowerCase() === query),
-    ) || null;
+    const directory = employees();
+    const exact = directory.find(employee =>
+      [employee.id, display(employee)].some(item => item.toLowerCase() === query),
+    );
+    if (exact) return exact;
+    const matches = directory.filter(employee =>
+      [employee.name, displayName(employee)].some(item => item.toLowerCase() === query),
+    );
+    return matches.length === 1 ? matches[0] : null;
   }
 
   function mount(host, options = {}) {
     const listId = `${host.id || "employee"}-options`;
     host.classList.add("employee-reference");
     const allowed = options.allowed || employees();
-    const choices = allowed.map(employee => ({ label: employee.name, value: display(employee) }));
+    const choices = allowed.map(employee => ({ label: displayName(employee), value: display(employee) }));
     if (options.includeUnassigned) choices.unshift({ label: "Leave unassigned", value: "Unassigned" });
     ValuxUI.paintEmployeePicker(host, {
       listId, choices, label: options.label || "Assign to", required: Boolean(options.required),
     });
     const input = host.querySelector("input");
-    const selected = employees().find(employee => employee.name === options.value || employee.id === options.value);
+    const selected = employees().find(employee => employee.name === options.value || employee.id === options.value || employee.databaseId === options.value);
     input.value = display(selected);
 
     return {

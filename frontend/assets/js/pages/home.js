@@ -36,6 +36,15 @@
     document.getElementById(id).textContent = value;
   }
 
+  const myTasksToggle = document.getElementById("dashboard-assigned-to-me");
+  const currentUser = WorkflowAccess.currentUser();
+  const myAssigneeId = currentUser.databaseId;
+  let assignedToMe = initial.get("assignedToMe") === "1";
+
+  function myTasks(tasks) {
+    return assignedToMe ? tasks.filter(task => myAssigneeId && task.assigneeId === myAssigneeId) : tasks;
+  }
+
   function allVisibleTasks() {
     return TaskStore.all().filter(WorkflowAccess.visible);
   }
@@ -48,8 +57,9 @@
     });
   }
 
-  function buildQuery(values = {}) {
+  function buildQuery(values = {}, { assignmentScope = true } = {}) {
     const params = new URLSearchParams(values);
+    if (assignmentScope && assignedToMe) params.set("assignedToMe", "1");
     if (selectedGroup !== "all" && !params.has("group")) params.set("group", selectedGroup);
     if (params.get("group") === selectedGroup && valuationTypes[selectedGroup]) {
       params.set("valuationType", valuationTypes[selectedGroup]);
@@ -118,12 +128,12 @@
       { id: "income-outstanding", view: "payment-outstanding", label: "Outstanding", value: summary.outstanding, color: "#c5754f", payment: TaskStore.PAYMENT_STATUS_PAIRS.pending },
     ].map((entry) => {
       const amount = WorkflowUI.currency(entry.value);
-      const href = buildQuery({ ...financeFilters, payment: entry.payment });
+      const href = buildQuery({ ...financeFilters, payment: entry.payment }, { assignmentScope: false });
       const amountLink = document.getElementById(entry.id);
       amountLink.textContent = amount;
       amountLink.href = href;
       amountLink.setAttribute("aria-label", `${entry.label}: ${amount}. View ${entry.payment.split(",").join(" and ")} assignments`);
-      return { ...entry, amount, href: buildQuery({ ...financeFilters, view: entry.view, payment: entry.payment }) };
+      return { ...entry, amount, href: buildQuery({ ...financeFilters, view: entry.view, payment: entry.payment }, { assignmentScope: false }) };
     });
     const collected = summary.outstanding ? Math.min(99.9, Math.round(summary.received / summary.earned * 1000) / 10) : 100;
     ValuxUI.paintPaymentChart(document.getElementById("payment-collection-chart"), paymentSegments, summary.earned,
@@ -163,14 +173,14 @@
       document.getElementById("report-preparation-unrecorded"), methods, unrecorded, preparationLink);
   }
 
-  function renderBusiness(tasks, role) {
+  function renderBusiness(tasks, financeTasks, role) {
     document.getElementById("father-business").hidden = role !== "father";
     document.getElementById("dashboard-finance").hidden = role !== "father";
     document.getElementById("report-preparation-section").hidden = role !== "father";
     document.getElementById("dashboard-analysis").classList.toggle("employee-analysis", role !== "father");
     if (role !== "father") return;
     renderWorkload(tasks);
-    renderFinance(tasks);
+    renderFinance(financeTasks);
   }
 
   // Date/period controls used by workload and finance views.
@@ -230,7 +240,9 @@
   }
 
   function render() {
-    const tasks = groupTasks();
+    const financeTasks = groupTasks();
+    const tasks = myTasks(financeTasks);
+    myTasksToggle.setAttribute("aria-pressed", String(assignedToMe));
     const periodTasks = tasks.filter((task) => TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
     const statusTasks = useStatusDates ? tasks.filter((task) => TaskStore.matchesPeriod(
       task, selectedWorkloadPeriod, TaskStore.STATUS_DATE_FIELDS[task.status] || "assignedDate", selectedWorkloadReference,
@@ -241,7 +253,7 @@
     const recentStatus = document.getElementById("recent-status-filter").value;
     const recent = tasks.filter((task) => !recentStatus || task.status === recentStatus)
       .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 6);
-    const paymentTasks = tasks.filter((task) => task.status === "Completed")
+    const paymentTasks = (role === "father" ? financeTasks : tasks).filter((task) => task.status === "Completed")
       .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 5);
 
     const subtype = valuationTypes[selectedGroup];
@@ -269,7 +281,7 @@
     setText("closed-card-note", useStatusDates && selectedWorkloadPeriod ? "By closure date" : "Payment settled");
     setText("hold-review-count", role === "father" && summary.awaitingReview ? `${summary.awaitingReview} awaiting my review` : "Needs follow-up");
     document.getElementById("dashboard-period-summary").textContent = InstitutionMetrics.periodLabel(selectedWorkloadPeriod, selectedWorkloadReference);
-    const allPeriodTasks = allVisibleTasks().filter((task) => TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
+    const allPeriodTasks = myTasks(allVisibleTasks()).filter((task) => TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
     setText("count-all", allPeriodTasks.length);
     ["valuation", "revaluation", "estimation", "progress", "completion"].forEach((group) => {
       setText(`count-${group}`, allPeriodTasks.filter((task) => task.reportGroup === group).length);
@@ -278,11 +290,11 @@
     renderRows("payment-tracking", paymentTasks, "Completed reports awaiting payment action will appear here.");
     renderRows("recent-activity", recent, "No recent activity matches this filter.");
     renderDistribution(statusTasks, periodTasks);
-    renderBusiness(tasks, role);
+    renderBusiness(tasks, financeTasks, role);
     if (role === "father") renderPreparation(periodTasks);
     renderPeriodControls();
     document.getElementById("view-all-recent").href = buildQuery(recentStatus ? { status: recentStatus } : {});
-    document.getElementById("view-all-payments").href = buildQuery({ status: "Completed" });
+    document.getElementById("view-all-payments").href = buildQuery({ status: "Completed" }, { assignmentScope: role !== "father" });
   }
 
   // Dashboard interactions and initial rendering.
@@ -338,6 +350,14 @@
   }));
   document.getElementById("finance-institution-select").addEventListener("change", (event) => {
     selectedFinanceInstitution = event.target.value;
+    render();
+  });
+  myTasksToggle.addEventListener("click", () => {
+    assignedToMe = !assignedToMe;
+    const url = new URL(window.location.href);
+    if (assignedToMe) url.searchParams.set("assignedToMe", "1");
+    else url.searchParams.delete("assignedToMe");
+    history.replaceState(null, "", url);
     render();
   });
   document.getElementById("recent-status-filter").addEventListener("change", render);

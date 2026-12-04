@@ -440,6 +440,24 @@ def _activity(database, task_id: uuid.UUID, actor: dict[str, Any], event_type: s
         record(database, task_id, activity_id, actor["id"], notification)
 
 
+def record_ceo_change(database, task, actor, fields, *, notification="ceo_edit"):
+    assignee = task.get("assignee_user_id")
+    if actor["role"] != "father" or not assignee or assignee == actor["id"] or not fields:
+        return False
+    employee = database.execute(
+        "SELECT 1 FROM auth.users WHERE id = %s AND role = 'employee'", (assignee,),
+    ).fetchone()
+    if not employee:
+        return False
+    shown = fields[:8]
+    field_summary = ", ".join(shown)
+    if len(fields) > len(shown):
+        field_summary += f", and {len(fields) - len(shown)} more"
+    _activity(database, task["id"], actor, "note", f"Automatic work note: CEO updated {field_summary}.",
+              {"automatic": True, "changedFields": fields}, notification=notification)
+    return True
+
+
 def _revaluation_activity(database, task, actor, action):
     original_id = task.get("linked_valuation_task_id")
     if original_id:
@@ -720,6 +738,11 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
         if value and not (key == "group" and value == "all"):
             conditions.append(clause)
             params.append(value)
+    if options.get("assignedToMe") == "1":
+        if not session:
+            raise WorkflowError("Sign in to filter your assignments.", 403, "forbidden")
+        conditions.append("t.assignee_user_id = %s")
+        params.append(session["user_id"])
     valuation_type = _text(options.get("valuationType"))
     if valuation_type:
         if options.get("group") not in {"valuation", "revaluation"} or valuation_type not in {"general", "agricultural"}:
@@ -858,8 +881,6 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
     note = _text(payload.get("initialNote"))
     if actor["role"] == "employee" and not assignee_value:
         raise WorkflowError("Employees must assign a new task before creating it.", 403, "forbidden")
-    if assignee_value and not note:
-        raise WorkflowError("Add an acknowledgement or routing work note for the assignment.")
 
     with connection() as database:
         institution = database.execute("SELECT * FROM app.institutions WHERE code = %s AND (active = TRUE OR %s) FOR SHARE",
@@ -869,11 +890,13 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
         assignee = None
         if assignee_value:
             assignee = database.execute(
-                "SELECT id, user_id, display_name FROM auth.users WHERE status = 'active' AND (display_name = %s OR user_id = %s)",
-                (assignee_value, assignee_value.lower()),
+                "SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' AND (user_id = %s OR display_name = %s) ORDER BY (user_id = %s) DESC, user_id",
+                (assignee_value.lower(), assignee_value, assignee_value.lower()),
             ).fetchone()
             if not assignee:
                 raise WorkflowError("Select a valid employee.")
+            if not note and not (actor["role"] == "father" and assignee["role"] == "employee"):
+                raise WorkflowError("Add an acknowledgement or routing work note for the assignment.")
         original = None
         original_artifact = None
         seed = None
@@ -1022,20 +1045,23 @@ def add_note(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -
 def assign(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
     def action(database, row, actor, values):
         target_value = _required(values.get("assignee"), "Select an employee.")
-        note = _required(values.get("note"), "Add a work note for the assignment or transfer.")
+        note = _text(values.get("note"))
         if row["status"] not in {"Unassigned", "In Progress", "On Hold"}:
             raise WorkflowError("This task cannot be assigned in its current state.", 409, "invalid_transition")
-        target = database.execute("SELECT id, user_id, display_name FROM auth.users WHERE status = 'active' AND (display_name = %s OR user_id = %s)", (target_value, target_value.lower())).fetchone()
+        target = database.execute("SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' AND (user_id = %s OR display_name = %s) ORDER BY (user_id = %s) DESC, user_id", (target_value.lower(), target_value, target_value.lower())).fetchone()
         if not target:
             raise WorkflowError("Select a valid employee.")
         if actor["role"] == "employee" and row.get("assignee_user_id") != actor["id"] and target["id"] != actor["id"]:
             raise WorkflowError("An employee must assign another employee's task to themselves before editing it.", 403, "forbidden")
         if row.get("assignee_user_id") == target["id"]:
             raise WorkflowError("Select a different employee for the transfer.")
+        if not note and not (actor["role"] == "father" and row["status"] == "Unassigned" and target["role"] == "employee"):
+            raise WorkflowError("Add a work note for the assignment or transfer.")
         previous = row.get("assignee_name_snapshot")
         _update_task(database, row["id"], "assignee_user_id = %s, assignee_name_snapshot = %s, status = 'In Progress', hold_reason = NULL", (target["id"], target["display_name"]))
         _activity(database, row["id"], actor, "assignment", f"Task transferred from {previous} to {target['display_name']}." if previous else f"Task assigned to {target['display_name']} and started.", notification="assigned")
-        _activity(database, row["id"], actor, "note", note)
+        if note:
+            _activity(database, row["id"], actor, "note", note)
     return _mutate(task_code, payload, session, action)
 
 
@@ -1068,6 +1094,8 @@ def resume(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> 
         note = _text(values.get("note"))
         if note:
             _activity(database, row["id"], actor, "note", note)
+        else:
+            record_ceo_change(database, row, actor, ["task status (On Hold to In Progress)"])
     return _mutate(task_code, payload, session, action)
 
 
@@ -1193,15 +1221,23 @@ def update_payment(task_code: str, payload: dict[str, Any], session: dict[str, A
         if basis is not None and received > basis:
             raise WorkflowError("Amount received cannot exceed the agreed or estimated fee.")
         due_date = _date(values.get("dueDate"), "Select a valid payment due date.") if _text(values.get("dueDate")) else row.get("payment_due_date")
-        payment_changed = (estimated, agreed, received, due_date) != (
-            row.get("estimated_fee"), row.get("agreed_fee"), row.get("received_amount") or Decimal("0"), row.get("payment_due_date"))
+        changed_fields = [
+            label for label, previous, updated in (
+                ("estimated fee", row.get("estimated_fee"), estimated),
+                ("agreed fee", row.get("agreed_fee"), agreed),
+                ("amount received", row.get("received_amount") or Decimal("0"), received),
+                ("payment due date", row.get("payment_due_date"), due_date),
+            ) if previous != updated
+        ]
         database.execute("UPDATE app.task_payments SET estimated_fee = %s, agreed_fee = %s, received_amount = %s, due_date = %s, updated_by_user_id = %s, version = version + 1, updated_at = NOW() WHERE task_id = %s", (estimated, agreed, received, due_date, actor["id"], row["id"]))
         _update_task(database, row["id"], "status = status", ())
         refreshed = _task_row(database, row["task_code"])
         payment = _payment_values(refreshed)
         outstanding = "N/A" if payment["outstanding"] is None else f"₹{payment['outstanding']:,.2f}"
-        _activity(database, row["id"], actor, "payment", f"Payment updated: {payment['status']}; outstanding {outstanding}.", notification="payment" if payment_changed else None)
         note = _text(values.get("note"))
+        automatic = not note and record_ceo_change(database, row, actor, changed_fields, notification="payment")
+        _activity(database, row["id"], actor, "payment", f"Payment updated: {payment['status']}; outstanding {outstanding}.",
+                  notification="payment" if changed_fields and not automatic else None)
         if note:
             _activity(database, row["id"], actor, "note", note)
     return _mutate(task_code, payload, session, action)
@@ -1215,8 +1251,10 @@ def close(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> d
         if not row.get("latest_artifact_id"):
             raise WorkflowError("The retained final report is missing.", 409, "artifact_missing")
         _update_task(database, row["id"], "status = 'Closed', closed_at = NOW(), final_artifact_id = latest_artifact_id", ())
-        _activity(database, row["id"], actor, "status", "Request closed after payment settlement.", notification="closed")
         note = _text(values.get("note"))
+        automatic = not note and record_ceo_change(database, row, actor, ["task status (Completed to Closed)"], notification="closed")
+        _activity(database, row["id"], actor, "status", "Request closed after payment settlement.",
+                  notification=None if automatic else "closed")
         if note:
             _activity(database, row["id"], actor, "note", note)
     return _mutate(task_code, payload, session, action)
@@ -1238,6 +1276,8 @@ def cancel(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> 
         _activity(database, row["id"], actor, "cancelled", f"Task cancelled. Reason: {reason}.")
         if note:
             _activity(database, row["id"], actor, "note", note)
+        else:
+            record_ceo_change(database, row, actor, [f"task status (Cancelled: {reason})"])
     return _mutate(task_code, payload, session, action)
 
 

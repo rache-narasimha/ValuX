@@ -129,7 +129,7 @@
       if (!wrapper || field.disabled || field.readOnly || wrapper.closest("[hidden]")
           || !["text", "number", "textarea", "select-one", "checkbox"].includes(field.type)
           || appOwned(field)) return false;
-      if (linkedGroup(field) && field.name.endsWith(".actual")) return false;
+      if (linkedGroup(field) && /(?:\.actual$|_actual_)/.test(field.name)) return false;
       if (field.type === "checkbox") return !answeredChecks.has(field.name);
       return !field.value.trim();
     }

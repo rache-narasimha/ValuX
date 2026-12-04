@@ -116,6 +116,27 @@ def document_indexes(values):
             indexes.add(int(match.group(1)))
     return sorted(indexes) or [1]
 
+OPEN_SITE_LABELS = {
+    "residential_plot": "Residential Open Site",
+    "commercial_plot": "Commercial Open Site",
+    "industrial_plot": "Industrial Open Site",
+}
+
+
+def general_classification_values(values):
+    category = values.get("property.category")
+    if not isinstance(category, str):
+        return values
+    use, _, kind = category.partition("_")
+    if use not in {"residential", "commercial", "industrial"} or kind not in {"plot", "land_building"}:
+        return values
+    result = {**values, **{f"property.area.{area}": "Yes" if area == use else "No"
+                            for area in ("residential", "commercial", "industrial")}}
+    if category in OPEN_SITE_LABELS:
+        result["property.status"] = "existing"
+    return result
+
+
 def normalized_document_values(values):
     result = dict(values)
     for index in document_indexes(values):

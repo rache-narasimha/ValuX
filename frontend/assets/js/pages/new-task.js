@@ -48,7 +48,7 @@
     const applicant = currentUser.name || "[Applicant Name]";
     const property = valuationType.value === "agricultural"
       ? "Agricultural land in [Village], Sy. No. [Survey Number]"
-      : "Residential property in GF, FF & SF, Adoni";
+      : "Residential property in GF, FF & SF";
     return [
       [branch, "Adoni"],
       [customerName, `${applicant} S/o [Relative’s Name]`],
@@ -252,6 +252,11 @@
     similarWarning.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
+  function needsInitialNote(assigneeId) {
+    const assignee = TaskStore.EMPLOYEES.find(employee => employee.id === assigneeId);
+    return Boolean(assigneeId && (currentUser.role !== "father" || assignee?.role !== "employee"));
+  }
+
   function taskPayload(allowSimilarTaskId = "") {
     const reportKey = reportType.value === "valuation" ? `valuation-${valuationType.value}` : reportType.value;
     if (needsLinkedReport() && !linkedEstimation.value) throw new Error(linkedRequiredMessage());
@@ -262,7 +267,7 @@
     const selectedAssignee = picker.value();
     const assigneeReference = picker.id();
     if (currentUser.role === "employee" && !selectedAssignee) throw new Error("Employees must assign a new task before creating it.");
-    if (selectedAssignee && !initialNote.value.trim()) {
+    if (needsInitialNote(assigneeReference) && !initialNote.value.trim()) {
       throw new Error("Add an initial work note when assigning the task. Use an acknowledgement for self-assignment or a routing justification for another employee.");
     }
     return {
@@ -341,7 +346,7 @@
   });
   document.getElementById("priority").addEventListener("change", refreshDates);
   picker.input.addEventListener("change", () => {
-    try { initialNote.required = Boolean(picker.value()); } catch (_error) { initialNote.required = Boolean(picker.input.value.trim()); }
+    try { initialNote.required = needsInitialNote(picker.id()); } catch (_error) { initialNote.required = false; }
   });
   assignedDate.value = ValuxTime.today();
   FormTabOrder.mark(assignedDate);
@@ -355,6 +360,7 @@
     institutions.forEach((item) => group.append(new Option(`${item.code} — ${item.name}`, item.code)));
     linkedInstitution.append(group);
   });
+  if (currentUser.role === "father") document.getElementById("initial-note-help").textContent = "Optional when routing to an employee. Add an acknowledgement if you assign the work to yourself.";
   if (currentUser.role === "employee") {
     document.getElementById("assignee-label").classList.add("required");
     document.querySelector("#assignee-label .optional-label")?.remove();

@@ -124,7 +124,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - New Assignment offers **Show examples** in the left sidebar. The hints use
   Adoni for the branch location, the signed-in user's display name in a sample
   applicant relationship, and a property description suited to the selected
-  valuation type. Double-click inserts an editable example in an empty field.
+  valuation type. The General property example is “Residential property in GF, FF & SF”.
+  Double-click inserts an editable example in an empty field.
   Linked read-only fields are excluded. The toggle only changes hint visibility.
 - The task-list period defaults to “Assigned during.” With status set to
   Completed or Closed, the Assignments header offers “Completed during” or
@@ -164,7 +165,13 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Work notes are general task history entries. Do not create duplicate note
   fields beneath every individual action.
 - A work note is mandatory for assignment, transfer, hold, completion, reopen,
-  and Custom cancellation.
+  and Custom cancellation. The CEO can route a new or Unassigned task to an
+  employee without a work note. The assignment event still records the routing.
+- When the CEO saves changes to an employee's assignment through an action with
+  an optional note, leaving it blank records an automatic work note with the
+  changes. Saved report edits also record changed report field names, since
+  draft saves do not carry a work-note field. The employee receives an in-app
+  notification linking to the task. Unchanged saves do not notify.
 - A work note is optional for resume, payment update, close, and non-Custom
   cancellation unless a later approved rule changes that action.
 - Activity history records creation, assignment, transfer, hold/resume, report
@@ -239,6 +246,11 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   and a distinct status.
 - Father/CEO institution charts include every configured bank and NBFC, showing
   zero for institutions with no work in the selected period.
+- The dashboard's Assigned to me toggle defaults to off. When enabled, it
+  limits assignment counts, charts, recent activity, drill-downs and exports to
+  tasks assigned to the signed-in account. CEO payment figures, charts and
+  payment-tracking links use their original scope. Assignee selection marks the
+  signed-in account with (Me).
 - Dashboard category counts, status cards, institution workload/finance,
   assignment-status distribution and report-type totals share one Assigned
   during period (All time, daily, weekly, monthly or yearly). All time hides
@@ -413,7 +425,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   Up to eight points use one column; more than eight use two columns. The cover
   property description derives (u/c), (Proposed), or no suffix from current status.
 - General-property Extra Items, Amenities, Miscellaneous and Services offer a
-  one-shot action that changes only blank item rows to “Included.” Numeric item
+  one-shot action that changes only blank item rows to “Included,” or “N/A”
+  for Open Sites. Numeric item
   entries are totaled into their editable calculated abstract fields; non-numeric text is
   zero for arithmetic and the present market value includes those totals.
 - General and agricultural report-entry fields, including calculated results,
@@ -434,7 +447,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   manually entered results are not automatically rounded. Calculated zero
   section/consolidated amounts appear as 0/- rather than blanks or dashes.
 - Online general and agricultural forms show fictional examples through
-  **Show examples** in the report-section sidebar. Double-click inserts an
+  **Show examples** in the report-section sidebar, available from Report Setup
+  before a preparation method is selected. Double-click inserts an
   editable example in an eligible empty text field. Selects and checkboxes
   expose **Use example** beside their hint. Dates, extracted assignment
   details, generated addresses, mirrored controls, and calculated fields
@@ -475,7 +489,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   The default Valuer name is K. Siva Prasad. The general cover has a blue
   selected-institution banner with centred bold white text, followed by a black,
   bold, underlined “Valuation Report”. Its detailed report has a matching blue
-  banner with white “Valuation Report” and black “(Land and Building)”. The
+  banner with white “Valuation Report” and black “(Land and Building)” for
+  buildings, or the selected Open Site label in parentheses. The
   agricultural report uses the same banner at its existing heading, with
   “(Agricultural Land)”, without an additional cover page. Amount-in-words
   begins on a separate line below the corresponding numeric statement and
@@ -495,6 +510,14 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   general reports do not perform an additional LibreOffice DOCX-to-DOCX
   re-export. LibreOffice still renders PDF previews, and report-specific
   calculation, source-estimate and freshness checks remain required.
+- General Valuation and Revaluation label the three plot categories Residential
+  Open Site, Commercial Open Site and Industrial Open Site, using the existing
+  stored category IDs. Open Sites lock Property status to Existing. General
+  report setup governs the Residential, Commercial and Industrial area checkboxes.
+- Agricultural Valuation and Revaluation offer separate Deed and actual match
+  controls for boundaries and dimensions. Each control links pairs within its
+  section, filling a blank from the populated side and preserving differing
+  entries until the valuer reconciles them.
 - Plot-only general valuations omit building technical details, construction
   specifications and floor-valuation tables. Their summary shows Building:
   N/A, and retained building measurements or building overrides do not

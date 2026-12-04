@@ -36,7 +36,11 @@ html[data-theme="dark"] #dashboard {
 }
 #dashboard-title { grid-area: title; margin: 0; }
 #dashboard-description { grid-area: description; margin: 0; color: var(--ink); }
-#dashboard .dashboard-heading-actions { grid-area: actions; }
+#dashboard .dashboard-heading-actions { grid-area: actions; flex-wrap: wrap; }
+#dashboard-assigned-to-me[aria-pressed="true"] {
+  background: var(--peach-soft);
+  color: var(--peach-dark);
+}
 @container (min-width: 1050px) {
   #dashboard .dashboard-heading { position: relative; isolation: isolate; }
   #dashboard .dashboard-heading::before {

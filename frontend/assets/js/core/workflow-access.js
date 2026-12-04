@@ -7,6 +7,7 @@
     role: authenticated.role,
     name: authenticated.name,
     userId: authenticated.userId,
+    databaseId: authenticated.id,
     initials: authenticated.initials,
     label: authenticated.roleLabel,
     email: authenticated.email,

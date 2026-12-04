@@ -449,6 +449,31 @@ try:
     expect_error(lambda: service.list_tasks({"period": "sometimes"}), "invalid_request")
     expect_error(lambda: service.eligible_estimations("completion", today.isoformat(), limit="many"), "invalid_request")
     assert service.summary()["total"] >= 3
+
+    database.execute("UPDATE auth.users SET display_name = %s WHERE id = %s", (father["display_name"], employee_id))
+    routed = service.create_task({
+        **payload("valuation-general", f"CEO direct routing {suffix}", assignee=employee["login_id"]),
+        "initialNote": "",
+    }, father)
+    assert routed["assigneeId"] == str(employee_id)
+    unassigned = service.create_task(payload("valuation-general", f"Unassigned routing {suffix}", assignee=""), father)
+    first_assignment = service.assign(unassigned["id"], {
+        "assignee": employee["login_id"], "version": unassigned["version"],
+    }, father)
+    assert first_assignment["assigneeId"] == str(employee_id)
+    expect_error(lambda: service.assign(first_assignment["id"], {
+        "assignee": father["login_id"], "version": first_assignment["version"],
+    }, father), "invalid_request")
+    assert service.list_tasks({"assignedToMe": "1", "search": routed["id"]}, employee)["total"] == 1
+    assert service.list_tasks({"assignedToMe": "1", "search": routed["id"]}, father)["total"] == 0
+    paid = service.update_payment(routed["id"], {"estimated": 1000, "version": routed["version"]}, father)
+    note = next(entry for entry in paid["activity"] if entry["details"].get("automatic"))
+    assert note["details"]["changedFields"] == ["estimated fee"]
+    assert database.execute(
+        "SELECT count(*) AS count FROM app.notifications WHERE activity_id = %s AND recipient_user_id = %s",
+        (note["id"], employee_id),
+    ).fetchone()["count"] == 1
+
     print("PASS: Phase 2 workflow service authority and permanent completion lock")
 finally:
     database.rollback()
