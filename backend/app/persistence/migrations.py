@@ -72,6 +72,7 @@ def _configure_runtime_role(database) -> None:
             "app.institutions, app.tasks, app.task_payments, "
             "app.stored_files, app.task_artifacts, app.notifications, "
             "app.workflow_digest_runs, app.employee_digest_runs, "
+            "app.ceo_summary_runs, "
             "app.whatsapp_contacts, app.whatsapp_challenges, app.whatsapp_outbox TO {}"
         ).format(role)
     )

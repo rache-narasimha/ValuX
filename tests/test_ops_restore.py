@@ -54,6 +54,9 @@ class BackupBucket:
     def get_object(self, *, Bucket, Key):
         return {"Body": BytesIO(self.objects[Key])}
 
+    def put_object(self, *, Bucket, Key, Body, ContentType=None):
+        self.objects[Key] = Body if isinstance(Body, (bytes, bytearray)) else bytes(Body)
+
 
 def fixture_archive(source_url):
     with psycopg.connect(source_url) as db:
@@ -114,7 +117,21 @@ def run(admin_url):
                 assert "recovery pepper" in invoke(bad)[1]
             with empty_database(admin_url) as bad, patch.object(security, "AUTH_ENCRYPTION_KEY", Fernet.generate_key().decode()):
                 assert "decrypt" in invoke(bad)[1]
-    print("PASS: restore CLI, archive integrity, occupied target, MFA, contact lookup and media checks")
+
+            # Verify Sunday drill creates, restores, verifies, writes status JSON, and cleans up temp DB.
+            with patch.dict(os.environ, RESTORE_DRILL_ADMIN_URL=admin_url, RESTORE_DRILL_DB_NAME="restore_drill_test"), \
+                    patch("sys.argv", ["backup", "--sunday-restore-drill"]):
+                drill_out = StringIO()
+                with redirect_stdout(drill_out), redirect_stderr(drill_out):
+                    assert backup.main() == 0, drill_out.getvalue()
+                assert "Sunday restore drill verified:" in drill_out.getvalue()
+            assert backup.RESTORE_DRILL_STATUS_KEY in bucket.objects
+            with psycopg.connect(admin_url) as admin_conn:
+                leftover = admin_conn.execute(
+                    "SELECT 1 FROM pg_database WHERE datname = 'restore_drill_test'"
+                ).fetchone()
+                assert leftover is None
+    print("PASS: restore CLI, archive integrity, occupied target, MFA, contact lookup, media checks, and Sunday drill")
 
 
 if __name__ == "__main__":

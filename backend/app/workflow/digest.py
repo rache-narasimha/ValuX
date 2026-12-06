@@ -794,13 +794,19 @@ def run_employee_digests(
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Send ValuX daily morning workflow follow-up digest.")
+    parser = argparse.ArgumentParser(description="Send ValuX workflow follow-up and executive summary digests.")
     parser.add_argument("--once", action="store_true", help="Run a single digest cycle and exit.")
     parser.add_argument("--dry-run", action="store_true", help="Collect and print digest without recording or emailing.")
-    parser.add_argument("--force", action="store_true", help="Send even if this business date already succeeded.")
+    parser.add_argument("--force", action="store_true", help="Send even if this business date or period already succeeded.")
     parser.add_argument("--send-empty", action="store_true", help="Send management digest even when empty.")
-    parser.add_argument("--scope", choices=("all", "ceo", "employees"), default="all", help="Which digests to run.")
+    parser.add_argument(
+        "--scope",
+        choices=("all", "ceo", "employees", "monthly-ceo", "yearly-ceo"),
+        default="all",
+        help="Which digests to run.",
+    )
     parser.add_argument("--date", help="Override business date (YYYY-MM-DD) for dry runs or backfills.")
+    parser.add_argument("--period", help="Override summary period (YYYY-MM for monthly-ceo, YYYY for yearly-ceo).")
     return parser.parse_args()
 
 
@@ -811,6 +817,24 @@ def main() -> int:
     run_date = date.fromisoformat(options.date) if options.date else None
     with database_pool():
         wait_for_database()
+        if options.scope in {"monthly-ceo", "yearly-ceo"}:
+            from .periodic_digest import run_ceo_periodic_summary
+
+            kind = "monthly" if options.scope == "monthly-ceo" else "yearly"
+            result = run_ceo_periodic_summary(
+                kind,
+                run_date=run_date,
+                period=options.period,
+                dry_run=options.dry_run,
+                force=options.force,
+            )
+            print(
+                f"CEO {kind} summary [{result['period_key']}]: status={result['status']} "
+                f"tasks={result.get('total_tasks', '-')} to={result.get('recipients', [])} cc={result.get('cc', [])}"
+            )
+            if options.dry_run and "body" in result:
+                print(f"\nSubject: {result['subject']}\n\n{result['body']}")
+            return 0
         if options.scope in {"all", "ceo"}:
             result = run_digest(
                 run_date=run_date,

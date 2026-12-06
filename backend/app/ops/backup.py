@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import hashlib
 import hmac
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,8 +15,9 @@ import sys
 import tempfile
 from typing import Any
 
-from psycopg import pq
-from psycopg.conninfo import conninfo_to_dict
+import psycopg
+from psycopg import pq, sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 import boto3
 from botocore.config import Config
@@ -383,8 +385,8 @@ def _restore_archive(archive: Path, target_url: str) -> int:
     return version
 
 
-def restore_latest_backup() -> dict[str, Any]:
-    target = _env("RESTORE_DATABASE_URL")
+def restore_latest_backup(*, target_url: str | None = None) -> dict[str, Any]:
+    target = (target_url if target_url is not None else _env("RESTORE_DATABASE_URL")).strip()
     if not target or not conninfo_to_dict(target).get("dbname"):
         raise RuntimeError("Set RESTORE_DATABASE_URL to an explicit empty drill database.")
     if not _env("AUTH_ENCRYPTION_KEY") or not _env("AUTH_RECOVERY_PEPPER"):
@@ -426,15 +428,84 @@ def restore_latest_backup() -> dict[str, Any]:
             "contacts_checked": contact_count, "media_checked": media_count}
 
 
-def _send_failure_alert(error: Exception) -> None:
+RESTORE_DRILL_STATUS_KEY = "ops/restore-drill-latest.json"
+
+
+def _write_drill_status(config: BackupConfig, client: Any, payload: dict[str, Any]) -> None:
+    client.put_object(
+        Bucket=config.backup_bucket,
+        Key=RESTORE_DRILL_STATUS_KEY,
+        Body=(json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+        ContentType="application/json; charset=utf-8",
+    )
+
+
+def _drop_drill_database(admin_url: str, db_name: str) -> None:
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db_name)))
+
+
+def run_sunday_restore_drill() -> dict[str, Any]:
+    """Create a clean temporary DB on the isolated drill branch, restore, verify, and drop it."""
+    admin_url = _env("RESTORE_DRILL_ADMIN_URL")
+    if not admin_url or not conninfo_to_dict(admin_url).get("dbname"):
+        raise RuntimeError("Set RESTORE_DRILL_ADMIN_URL to the isolated drill branch database URL.")
+    if not _env("AUTH_ENCRYPTION_KEY") or not _env("AUTH_RECOVERY_PEPPER"):
+        raise RuntimeError("Set AUTH_ENCRYPTION_KEY and AUTH_RECOVERY_PEPPER for the restore drill.")
+
+    config = load_config(require_source_r2=False, require_database=False)
+    client = _r2_client(config.backup_endpoint, config.backup_access_key, config.backup_secret_key)
+    drill_db = _env("RESTORE_DRILL_DB_NAME", "restore_drill") or "restore_drill"
+    target_url = make_conninfo(admin_url, dbname=drill_db)
+    started_at = datetime.now(UTC)
+
+    _drop_drill_database(admin_url, drill_db)
+    with psycopg.connect(admin_url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(drill_db)))
+    try:
+        result = restore_latest_backup(target_url=target_url)
+    except Exception as error:
+        detail = str(error) if type(error) is RuntimeError else type(error).__name__
+        _write_drill_status(
+            config,
+            client,
+            {
+                "status": "failed",
+                "timestamp": datetime.now(UTC).isoformat(),
+                "started_at": started_at.isoformat(),
+                "environment": config.environment_name,
+                "error": detail,
+            },
+        )
+        raise
+    finally:
+        _drop_drill_database(admin_url, drill_db)
+
+    status_payload = {
+        "status": "ok",
+        "timestamp": datetime.now(UTC).isoformat(),
+        "started_at": started_at.isoformat(),
+        "environment": config.environment_name,
+        "dump_key": result["dump_key"],
+        "sha256": result["sha256"],
+        "server_version": result["server_version"],
+        "mfa_checked": result["mfa_checked"],
+        "contacts_checked": result["contacts_checked"],
+        "media_checked": result["media_checked"],
+    }
+    _write_drill_status(config, client, status_payload)
+    return status_payload
+
+
+def _send_failure_alert(error: Exception, *, job_label: str = "Backup") -> None:
     alert_raw = _env("OPS_ALERT_TO") or _env("WORKFLOW_DIGEST_TO")
     recipients = digest_recipients(alert_raw)
     if not recipients:
         return
     env_name = _env("VALUX_ENV_NAME") or _env("R2_BUCKET") or "valux"
-    subject = f"[ValuX ALERT] Backup failure in {env_name}"
+    subject = f"[ValuX ALERT] {job_label} failure in {env_name}"
     body = (
-        f"Automated backup failed for {env_name} at {datetime.now(UTC).isoformat()}.\n\n"
+        f"Automated {job_label.lower()} failed for {env_name} at {datetime.now(UTC).isoformat()}.\n\n"
         f"Error: {error}\n\n"
         "Check Cloud Run Jobs execution logs immediately."
     )
@@ -448,6 +519,11 @@ def _parse_args() -> argparse.Namespace:
     mode.add_argument("--once", action="store_true", help="Execute DB + R2 backup and retention prune.")
     mode.add_argument("--verify-latest", action="store_true", help="Verify newest backup checksum, TOC, and media.")
     mode.add_argument("--restore", action="store_true", help="Restore and verify the latest backup in an empty drill database.")
+    mode.add_argument(
+        "--sunday-restore-drill",
+        action="store_true",
+        help="Run the automated weekly restore drill against an isolated drill branch DB and record status.",
+    )
     mode.add_argument("--dry-run", action="store_true", help="Check connectivity and pending sync without writes.")
     parser.add_argument(
         "--skip-db-media-check",
@@ -455,13 +531,29 @@ def _parse_args() -> argparse.Namespace:
         help="During --verify-latest, verify dump checksum/TOC without querying app.stored_files.",
     )
     options = parser.parse_args()
-    if options.restore and options.skip_db_media_check:
-        parser.error("--restore always verifies backed-up media")
+    if (options.restore or options.sunday_restore_drill) and options.skip_db_media_check:
+        parser.error("--restore and --sunday-restore-drill always verify backed-up media")
     return options
 
 
 def main() -> int:
     options = _parse_args()
+    if options.sunday_restore_drill:
+        try:
+            result = run_sunday_restore_drill()
+        except Exception as error:
+            detail = str(error) if type(error) is RuntimeError else type(error).__name__
+            try:
+                _send_failure_alert(RuntimeError(detail), job_label="Sunday restore drill")
+            except Exception as alert_error:
+                print(f"Warning: failed to send restore drill alert: {alert_error}", file=sys.stderr)
+            print(f"Sunday restore drill failed: {detail}", file=sys.stderr)
+            return 1
+        print(
+            f"Sunday restore drill verified: key={result['dump_key']} server={result['server_version']} "
+            f"mfa={result['mfa_checked']} contacts={result['contacts_checked']} media={result['media_checked']}"
+        )
+        return 0
     if options.restore:
         # Driver errors can include connection strings or restored row values.
         try:

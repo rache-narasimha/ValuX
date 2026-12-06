@@ -39,8 +39,13 @@ def _linkify_escaped(text: str) -> str:
     )
 
 
-def render_valux_html(body: str, *, include_logo: bool = True) -> str:
-    """Render plain-text ValuX email copy into HTML with a branded ValuX signature."""
+def render_valux_html(
+    body: str,
+    *,
+    include_logo: bool = True,
+    body_html: str | None = None,
+) -> str:
+    """Render plain-text or structured ValuX email copy into HTML with a branded signature."""
     base_url = APP_BASE_URL.strip().rstrip("/") or "https://valuxtech.com"
     logo_cell = (
         f'<td style="padding-right:12px;vertical-align:middle;">'
@@ -50,12 +55,18 @@ def render_valux_html(body: str, *, include_logo: bool = True) -> str:
         if include_logo
         else ""
     )
+    inner_html = (
+        body_html
+        if body_html is not None
+        else f'<div style="white-space:pre-wrap;font-size:14px;line-height:1.62;color:#101f32;">{_linkify_escaped(body)}</div>'
+    )
+    container_max_width = "760px" if body_html is not None else "640px"
     return (
         '<!doctype html><html><body style="margin:0;padding:24px;'
         "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
         'color:#101f32;background:#ffffff;">'
-        '<div style="max-width:640px;">'
-        f'<div style="white-space:pre-wrap;font-size:14px;line-height:1.62;color:#101f32;">{_linkify_escaped(body)}</div>'
+        f'<div style="max-width:{container_max_width};">'
+        f"{inner_html}"
         '<table style="margin-top:24px;padding-top:16px;border-top:1px solid #dce4ed;border-collapse:collapse;"><tr>'
         f"{logo_cell}"
         '<td style="vertical-align:middle;font-size:13px;line-height:1.45;color:#44556a;">'
@@ -66,15 +77,44 @@ def render_valux_html(body: str, *, include_logo: bool = True) -> str:
     )
 
 
-def build_message(recipient: str, subject: str, body: str) -> EmailMessage:
+def _normalize_recipients(addresses: list[str] | tuple[str, ...] | None) -> list[str]:
+    if not addresses:
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in addresses:
+        item = raw.strip()
+        if not item:
+            continue
+        lowered = item.lower()
+        if lowered not in seen:
+            seen.add(lowered)
+            cleaned.append(item)
+    return cleaned
+
+
+def build_message(
+    recipient: str,
+    subject: str,
+    body: str,
+    *,
+    cc: list[str] | tuple[str, ...] | None = None,
+    html_body: str | None = None,
+) -> EmailMessage:
     """Build a plain-text + branded HTML EmailMessage with inline ValuX logo."""
     message = EmailMessage()
     message["From"] = EMAIL_FROM
     message["To"] = recipient
+    cc_list = _normalize_recipients(cc)
+    if cc_list:
+        message["Cc"] = ", ".join(cc_list)
     message["Subject"] = subject
     message.set_content(body)
     logo_bytes = _valux_logo_bytes()
-    message.add_alternative(render_valux_html(body, include_logo=bool(logo_bytes)), subtype="html")
+    message.add_alternative(
+        render_valux_html(body, include_logo=bool(logo_bytes), body_html=html_body),
+        subtype="html",
+    )
     if logo_bytes:
         message.get_payload()[1].add_related(
             logo_bytes,
@@ -87,8 +127,15 @@ def build_message(recipient: str, subject: str, body: str) -> EmailMessage:
     return message
 
 
-def send_email(recipient: str, subject: str, body: str) -> None:
-    message = build_message(recipient, subject, body)
+def send_email(
+    recipient: str,
+    subject: str,
+    body: str,
+    *,
+    cc: list[str] | tuple[str, ...] | None = None,
+    html_body: str | None = None,
+) -> None:
+    message = build_message(recipient, subject, body, cc=cc, html_body=html_body)
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
         if SMTP_USE_TLS:
             smtp.starttls(context=ssl.create_default_context())
