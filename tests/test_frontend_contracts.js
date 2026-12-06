@@ -244,5 +244,12 @@ assert.match(authControllerSource, /id="whatsapp-number"[^>]*value="\+91"/, "Aut
 assert.doesNotMatch(authControllerSource, /name="alerts"/, "Auth WhatsApp number setup must not club an alerts checkbox");
 assert.match(estimationController, /DEFAULT_ESTIMATION_PLACE = "Adoni"/, "Estimation Setup must prefill Place as Adoni");
 assert.match(estimationController, /defaultApplicantName[\s\S]*task\?\.branch[\s\S]*Prefilled from the assignment branch — edit the place if it differs/, "Estimation applicant name must prefill Customer Name, Branch with an edit check reminder");
+const dashboardPageSource = fs.readFileSync(path.join(root, "frontend", "pages", "index.html"), "utf8");
+assert.match(dashboardPageSource, /id="dashboard-all-tasks"[\s\S]*id="dashboard-assigned-to-me"/, "Dashboard must expose the segmented All tasks / Assigned to me scope switch");
+const newTaskPageSource = fs.readFileSync(path.join(root, "frontend", "pages", "new-task.html"), "utf8");
+assert.match(newTaskPageSource, /id="estimation-picker-period"/, "Reference report picker modal must expose the period filter");
+assert.match(newTaskPageSource, /id="clear-linked-estimation"/, "Optional valuation reference estimate must allow clearing the selection");
+const generalValuationController = fs.readFileSync(path.join(root, "frontend", "assets", "js", "pages", "general.js"), "utf8");
+assert.match(generalValuationController, /referenceEstimateSeed[\s\S]*"property\.status":\s*"under_construction"/, "General valuation must pre-populate Under Construction defaults when created with a reference estimate");
 
 console.log("PASS: frontend pages, controllers, IDs, and local assets are consistent");

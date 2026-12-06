@@ -98,6 +98,15 @@ def page_context_script(session: dict, raw_path: str, *, load_valuation_draft: b
                 linked_task["estimationSummary"] = task["estimationSummary"]
                 linked_task["linkedEstimationSnapshotId"] = task.get("linkedEstimationSnapshotId", "")
             context["linkedTask"] = linked_task
+    if task and task.get("referenceEstimationId") and task.get("referenceEstimationSnapshotId"):
+        from ..reports import service as report_service, valuation_reference
+
+        try:
+            context["referenceEstimate"] = valuation_reference.estimation_reference(
+                task["referenceEstimationId"], task["referenceEstimationSnapshotId"], session
+            )
+        except report_service.ReportDataError:
+            pass
     safe_json = json.dumps(context, separators=(",", ":")).replace("<", "\\u003c")
     return f"<script>window.__VALUX_BUSINESS_CONTEXT__={safe_json};</script>".encode("utf-8")
 
@@ -153,6 +162,7 @@ def handle_get(handler, path: str) -> bool:
                 options.get("reportKey", ""), options.get("assignedDate", ""),
                 options.get("search", ""), options.get("offset", "0"), options.get("limit", "20"),
                 options.get("institution", ""), options.get("status", ""),
+                options.get("period", ""), options.get("periodReference", ""),
             )
             handler.send_json({"ok": True, **result})
             return True

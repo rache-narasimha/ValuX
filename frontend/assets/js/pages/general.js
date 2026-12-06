@@ -60,6 +60,46 @@ function linkedTaskValues() {
     "owner.details": task.customerName,
   } : {};
 }
+
+function referenceEstimateSeed(estimate) {
+  if (!estimate || !Array.isArray(estimate.components)) return null;
+  const components = estimate.components;
+  const propertyCategory = {
+    residential: "residential_land_building",
+    commercial: "commercial_land_building",
+    industrial: "industrial_land_building",
+  }[estimate.propertyType] || "";
+  const floors = components
+    .filter((item) => item.hasBuildingConfiguration || item.source !== "common")
+    .map((item) => ({
+      name: item.label,
+      count: item.floorCount || 1,
+      basis: (item.floorCount || 1) > 1 ? "per_floor" : "combined",
+      source_id: item.id,
+    }));
+  const values = {
+    "property.status": "under_construction",
+    "construction.summary_version": "1",
+    "construction.estimate_reference": JSON.stringify({
+      taskCode: estimate.taskCode,
+      snapshotId: estimate.snapshotId,
+      snapshotNumber: estimate.snapshotNumber,
+      revisionId: estimate.revisionId,
+    }),
+    "construction.estimates": JSON.stringify(
+      components.map((item) => ({ id: item.id, label: item.label, amount: String(item.estimatedCost) })),
+    ),
+  };
+  if (propertyCategory) values["property.category"] = propertyCategory;
+  floors.forEach((floor, index) => {
+    const prefix = `building.floors.${index + 1}.`;
+    values[prefix + "name"] = floor.name;
+    values[prefix + "count"] = String(floor.count || 1);
+    values[prefix + "basis"] = floor.basis;
+    values[prefix + "source_id"] = floor.source_id || "";
+  });
+  return { values, floorCount: Math.max(1, floors.length) };
+}
 const sectionPlan = [
   { id: "setup", label: "Report Setup", groups: ["report"] },
   ...(HAS_PREPARATION_CHOICE ? [{ id: "preparation", label: "Preparation Method", groups: [] }] : []),
@@ -809,9 +849,19 @@ async function init() {
       state.schema.groups.map((g) => [g.id, g.label]),
     ),
     host = byId("groups"),
-    initialValues = { ...(draft?.values || {}), ...(ReportData.readOnly ? {} : linkedTaskValues()) };
-  const taskValues = linkedTaskValues();
-  const revaluation = currentTask()?.reportGroup === "revaluation";
+    hasSavedDraft = Boolean(draft?.values && Object.keys(draft.values).length),
+    taskValues = linkedTaskValues(),
+    revaluation = currentTask()?.reportGroup === "revaluation",
+    contextReference = window.__VALUX_BUSINESS_CONTEXT__?.referenceEstimate,
+    referenceSeed = !revaluation && !ReportData.readOnly && !hasSavedDraft
+      && contextReference?.taskCode && contextReference.taskCode === currentTask()?.referenceEstimationId
+      ? referenceEstimateSeed(contextReference)
+      : null,
+    initialValues = {
+      ...(referenceSeed?.values || {}),
+      ...(draft?.values || {}),
+      ...(ReportData.readOnly ? {} : taskValues),
+    };
   if (revaluation) {
     Object.assign(initialValues, draft?.values || {});
     Object.assign(initialValues, {
@@ -829,7 +879,7 @@ async function init() {
   state.preparationMethod = HAS_PREPARATION_CHOICE
     ? (draft?.preparationMethod || (currentTask()?.retrospectiveReady ? "offline" : (currentTask()?.reportGeneratedAt || ReportData.preview()?.id ? "online" : "")))
     : "online";
-  state.floorCount = Math.max(1, draft?.floorCount || 1);
+  state.floorCount = Math.max(1, draft?.floorCount || referenceSeed?.floorCount || 1);
   state.documentCount = Math.max(1, draft?.documentCount || 1);
   state.photos = Array.isArray(draft?.photos) ? draft.photos : [];
   state.map = draft?.map || null;

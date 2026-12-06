@@ -37,9 +37,37 @@ html[data-theme="dark"] #dashboard {
 #dashboard-title { grid-area: title; margin: 0; }
 #dashboard-description { grid-area: description; margin: 0; color: var(--ink); }
 #dashboard .dashboard-heading-actions { grid-area: actions; flex-wrap: wrap; }
-#dashboard-assigned-to-me[aria-pressed="true"] {
+#dashboard .dashboard-scope-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--dashboard-shadow);
+}
+#dashboard .dashboard-scope-switch button {
+  width: auto;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 700;
+  box-shadow: none;
+  white-space: nowrap;
+}
+#dashboard .dashboard-scope-switch button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--peach-soft) 55%, transparent);
+}
+#dashboard .dashboard-scope-switch button[aria-pressed="true"] {
   background: var(--peach-soft);
   color: var(--peach-dark);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--peach) 28%, transparent);
 }
 @container (min-width: 1050px) {
   #dashboard .dashboard-heading { position: relative; isolation: isolate; }

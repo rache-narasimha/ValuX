@@ -41,7 +41,10 @@
             <div class="field full" id="linked-estimation-wrap" hidden>
               <label class="required" for="open-linked-estimation">Linked estimation report</label>
               <select id="linked-estimation" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="">Select a finalized estimation report</option></select>
-              <button id="open-linked-estimation" class="estimation-picker-trigger" type="button"><span id="linked-estimation-selection">Choose an eligible estimation report</span><b aria-hidden="true">Browse →</b></button>
+              <div class="estimation-picker-trigger-row">
+                <button id="open-linked-estimation" class="estimation-picker-trigger" type="button"><span id="linked-estimation-selection">Choose an eligible estimation report</span><b aria-hidden="true">Browse →</b></button>
+                <button id="clear-linked-estimation" class="secondary" type="button" hidden>Clear</button>
+              </div>
               <small class="field-help" id="linked-estimation-help">Progress and completion reports must use a finalized eligible estimation report.</small>
             </div>
             <div class="field"><label for="assignee-picker" id="assignee-label">Assign to <span class="optional-label">Optional for CEO</span></label><div id="assignee-picker"></div><small class="field-help" id="assignee-help">An assigned task starts In Progress. A CEO-created unassigned task enters the Unassigned queue.</small></div>
@@ -74,6 +77,8 @@
           <label>Search<input id="estimation-picker-search" type="search" placeholder="Task ID, applicant, property, branch or institution" /></label>
           <label>Institution<select id="estimation-picker-institution"><option value="">All institutions</option></select></label>
           <label>Status<select id="estimation-picker-status"><option value="">Completed and Closed</option><option>Completed</option><option>Closed</option></select></label>
+          <label>Period<select id="estimation-picker-period"><option value="">All time</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>
+          <label id="estimation-picker-period-ref-wrap" hidden><span id="estimation-picker-period-ref-label">Date</span><span id="estimation-picker-period-ref-host"></span></label>
         </div>
         <p id="estimation-picker-error" class="form-error" role="alert" hidden></p>
         <div id="estimation-picker-results" class="estimation-picker-results" aria-live="polite"></div>

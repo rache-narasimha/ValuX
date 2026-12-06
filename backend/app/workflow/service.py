@@ -64,6 +64,36 @@ def _date(value: Any, message: str) -> date:
         raise WorkflowError(message) from error
 
 
+def period_bounds(period_value: Any, reference_value: Any = None) -> tuple[date, date] | None:
+    period = _text(period_value)
+    if not period:
+        return None
+    reference = _date(reference_value or tenant_today().isoformat(), "Select a valid period date.")
+    if period == "daily":
+        return reference, reference + timedelta(days=1)
+    if period == "weekly":
+        start = reference - timedelta(days=reference.weekday())
+        return start, start + timedelta(days=7)
+    if period == "yearly":
+        return date(reference.year, 1, 1), date(reference.year + 1, 1, 1)
+    if period == "monthly":
+        start = date(reference.year, reference.month, 1)
+        end = date(reference.year + (reference.month == 12), 1 if reference.month == 12 else reference.month + 1, 1)
+        return start, end
+    raise WorkflowError("Select a valid task-list period.")
+
+
+def period_timestamps(period_value: Any, reference_value: Any = None) -> tuple[datetime, datetime] | None:
+    bounds = period_bounds(period_value, reference_value)
+    if not bounds:
+        return None
+    start, end = bounds
+    return (
+        datetime.combine(start, time.min, tzinfo=TENANT_TIME_ZONE),
+        datetime.combine(end, time.min, tzinfo=TENANT_TIME_ZONE),
+    )
+
+
 def _money(value: Any) -> Decimal | None:
     if value is None or _text(value) == "":
         return None
@@ -236,6 +266,8 @@ def _task_payload(row: dict[str, Any], activities: list[dict[str, Any]] | None =
         "revaluationManualEntry": bool(row.get("revaluation_manual_entry")),
         "linkedEstimationId": row.get("linked_estimation_task_code") or "",
         "linkedEstimationInternalId": str(row["linked_estimation_task_id"]) if row.get("linked_estimation_task_id") else "",
+        "referenceEstimationId": row.get("reference_estimation_task_code") or "",
+        "referenceEstimationSnapshotId": str(row["reference_estimation_snapshot_id"]) if row.get("reference_estimation_snapshot_id") else "",
         "reportGeneratedAt": _iso(row.get("report_generated_at")),
         "reportFresh": bool(
             row.get("latest_artifact_id")
@@ -341,6 +373,7 @@ def _snapshot_payload(row: dict[str, Any]) -> dict[str, Any] | None:
 
 TASK_SELECT = """
     SELECT t.*, linked.task_code AS linked_estimation_task_code,
+           ref_est.task_code AS reference_estimation_task_code,
            original.task_code AS linked_valuation_task_code,
            CASE WHEN t.report_group IN ('progress', 'completion') THEN linked.preparation_source ELSE t.preparation_source END AS effective_preparation_source,
            p.estimated_fee, p.agreed_fee, p.received_amount,
@@ -371,6 +404,7 @@ TASK_SELECT = """
            snapshot_rows.items AS snapshot_items
     FROM app.tasks t
     LEFT JOIN app.tasks linked ON linked.id = t.linked_estimation_task_id
+    LEFT JOIN app.tasks ref_est ON ref_est.id = t.reference_estimation_task_id
     LEFT JOIN app.tasks original ON original.id = t.linked_valuation_task_id
     LEFT JOIN app.task_payments p ON p.task_id = t.id
     LEFT JOIN app.task_artifacts la ON la.id = t.latest_artifact_id
@@ -776,31 +810,20 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
     if search:
         conditions.append(f"CONCAT_WS(' ', t.task_code, t.report_key, t.report_group, ({report_label_case}), t.customer_name, t.property_brief, t.assignee_name_snapshot, t.institution_name_snapshot, t.institution_code_snapshot, t.branch, t.status, t.hold_reason, ({payment_case})) ILIKE %s")
         params.append(f"%{search}%")
-    period = _text(options.get("period"))
     date_basis = _text(options.get("dateBasis")) or "assigned"
     status_dates = {"Completed": "completed_at", "Closed": "closed_at"}
     status_date = status_dates.get(_text(options.get("status")))
     if date_basis not in {"assigned", "status"} or (date_basis == "status" and not status_date):
         raise WorkflowError("Select a valid date basis for this task status.")
-    if period:
-        reference = _date(options.get("periodReference") or tenant_today().isoformat(), "Select a valid period date.")
-        if period == "daily":
-            start, end = reference, reference + timedelta(days=1)
-        elif period == "weekly":
-            start, end = reference - timedelta(days=reference.weekday()), reference - timedelta(days=reference.weekday()) + timedelta(days=7)
-        elif period == "yearly":
-            start, end = date(reference.year, 1, 1), date(reference.year + 1, 1, 1)
-        elif period == "monthly":
-            start = date(reference.year, reference.month, 1)
-            end = date(reference.year + (reference.month == 12), 1 if reference.month == 12 else reference.month + 1, 1)
-        else:
-            raise WorkflowError("Select a valid task-list period.")
+    bounds = period_bounds(options.get("period"), options.get("periodReference"))
+    if bounds:
         if date_basis == "status":
+            start_ts, end_ts = period_timestamps(options.get("period"), options.get("periodReference"))
             conditions.append(f"t.{status_date} >= %s AND t.{status_date} < %s")
-            params.extend(datetime.combine(day, time.min, tzinfo=TENANT_TIME_ZONE) for day in (start, end))
+            params.extend((start_ts, end_ts))
         else:
             conditions.append("t.assigned_date >= %s AND t.assigned_date < %s")
-            params.extend((start, end))
+            params.extend(bounds)
     payment_filter = _text(options.get("payment"))
     if payment_filter in {"Partially Received,Received", "Partially Received,Pending"}:
         if not session or session.get("role") != "father":
@@ -933,6 +956,46 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
             ).fetchone()
             if not linked_snapshot:
                 raise WorkflowError("Select a finalized estimation report with retained component costs.")
+
+        ref_est = None
+        ref_est_snapshot = None
+        ref_est_code = _text(payload.get("referenceEstimationId"))
+        if ref_est_code:
+            if not (report_group == "valuation" and report_key == "valuation-general"):
+                raise WorkflowError("Reference estimation reports are supported only for General Property Valuation.")
+            ref_est = database.execute("SELECT * FROM app.tasks WHERE task_code = %s", (ref_est_code,)).fetchone()
+            if not ref_est or ref_est["report_group"] != "estimation" or ref_est["status"] not in {"Completed", "Closed"} or not ref_est["report_generated_at"]:
+                raise WorkflowError("Select an issued Completed or Closed estimation report.")
+            issued_artifact = database.execute(
+                """SELECT a.report_revision_id
+                   FROM app.task_artifacts a
+                   JOIN app.stored_files sf ON sf.id = a.stored_file_id AND sf.removed_at IS NULL
+                   WHERE a.id = CASE WHEN %s = 'Closed' THEN %s ELSE %s END
+                     AND a.stale_at IS NULL""",
+                (ref_est["status"], ref_est["final_artifact_id"], ref_est["latest_artifact_id"]),
+            ).fetchone()
+            requested_snapshot = _text(payload.get("referenceEstimationSnapshotId"))
+            if requested_snapshot:
+                try:
+                    snapshot_uuid = uuid.UUID(requested_snapshot)
+                except ValueError as error:
+                    raise WorkflowError("Select a valid reference estimation snapshot.") from error
+                ref_est_snapshot = database.execute(
+                    """SELECT s.* FROM app.estimation_snapshots s
+                       JOIN app.task_artifacts a ON a.task_id = s.estimation_task_id AND a.report_revision_id = s.source_revision_id
+                       WHERE s.id = %s AND s.estimation_task_id = %s
+                         AND a.artifact_type IN ('estimation_xlsx', 'estimation_docx', 'estimation_pdf')
+                       LIMIT 1""",
+                    (snapshot_uuid, ref_est["id"]),
+                ).fetchone()
+            elif issued_artifact:
+                ref_est_snapshot = database.execute(
+                    "SELECT * FROM app.estimation_snapshots WHERE estimation_task_id = %s AND source_revision_id = %s ORDER BY snapshot_number DESC LIMIT 1",
+                    (ref_est["id"], issued_artifact["report_revision_id"]),
+                ).fetchone()
+            if not ref_est_snapshot:
+                raise WorkflowError("Select a finalized estimation report with retained component costs.")
+
         duplicate_key = _duplicate_key(report_key, institution_code, assigned_date, branch, customer, property_brief) if report_group in {"valuation", "estimation"} else None
         if duplicate_key:
             exact = database.execute(
@@ -973,15 +1036,17 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
                     branch, customer_name, property_brief, assignee_user_id, assignee_name_snapshot,
                     created_by_user_id, priority, status, assigned_date, due_date,
                     linked_estimation_task_id, linked_estimation_snapshot_id,
+                    reference_estimation_task_id, reference_estimation_snapshot_id,
                     duplicate_key, linked_valuation_task_id, linked_valuation_artifact_id,
                     revaluation_manual_entry, preparation_source
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     task_id, task_code, report_key, report_group, institution["id"], institution["code"], institution["name"], institution["institution_type"],
                     branch, customer, property_brief, assignee["id"] if assignee else None, assignee["display_name"] if assignee else None,
                     actor["id"], priority, status, assigned_date, due_date,
                     linked["id"] if linked else None, linked_snapshot["id"] if linked_snapshot else None,
+                    ref_est["id"] if ref_est else None, ref_est_snapshot["id"] if ref_est_snapshot else None,
                     duplicate_key, original["id"] if original else None, original_artifact,
                     seed["manual"] if seed else False, seed["source"] if seed else None,
                 ),
@@ -1322,6 +1387,10 @@ def eligible_valuations(options):
     if _text(options.get("search")):
         conditions.append("CONCAT_WS(' ',t.task_code,t.customer_name,t.property_brief,t.branch,t.institution_name_snapshot,t.institution_code_snapshot) ILIKE %s")
         params.append(f"%{_text(options['search'])}%")
+    window = period_timestamps(options.get("period"), options.get("periodReference"))
+    if window:
+        conditions.append("COALESCE(t.closed_at, t.completed_at, t.report_generated_at, t.created_at) >= %s AND COALESCE(t.closed_at, t.completed_at, t.report_generated_at, t.created_at) < %s")
+        params.extend(window)
     where = " AND ".join(conditions)
     with connection() as database:
         total = database.execute(f"SELECT count(*) AS count FROM app.tasks t WHERE {where}", tuple(params)).fetchone()["count"]
@@ -1338,6 +1407,8 @@ def eligible_estimations(
     limit: int = 20,
     institution: str = "",
     status: str = "",
+    period: str = "",
+    period_reference: str = "",
 ) -> dict[str, Any]:
     if report_key not in {"progress", "completion"}:
         raise WorkflowError("Select Progress or Completion report type.")
@@ -1367,6 +1438,10 @@ def eligible_estimations(
             raise WorkflowError("Select a valid estimation status filter.")
         conditions.append("t.status = %s")
         params.append(_text(status))
+    window = period_timestamps(period, period_reference)
+    if window:
+        conditions.append("COALESCE(t.closed_at, t.completed_at, t.report_generated_at) >= %s AND COALESCE(t.closed_at, t.completed_at, t.report_generated_at) < %s")
+        params.extend(window)
     where = " AND ".join(conditions)
     with connection() as database:
         total = database.execute(f"SELECT COUNT(*) AS count FROM app.tasks t WHERE {where}", tuple(params)).fetchone()["count"]

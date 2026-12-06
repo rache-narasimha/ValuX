@@ -248,6 +248,7 @@
       ["Due date", WorkflowUI.date(task.dueDate)], ["On-hold reason", task.holdReason || "—"],
     ];
     if (task.linkedEstimationId) assignmentDetails.splice(5, 0, ["Linked estimation", task.linkedEstimationId]);
+    if (task.referenceEstimationId) assignmentDetails.splice(5, 0, ["Reference estimate", task.referenceEstimationId]);
     if (task.linkedEstimationId && task.ownPreparationSource) {
       const preparationLabel = { online: "Online", retrospective: "Retrospective" }[task.ownPreparationSource];
       if (preparationLabel) assignmentDetails.splice(6, 0, ["Report preparation", preparationLabel]);

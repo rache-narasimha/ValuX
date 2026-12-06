@@ -440,6 +440,55 @@ try:
         "estimation_locked",
     )
 
+    from backend.app.reports import valuation_reference
+    orig_val_ref_conn = valuation_reference.service.connection
+    valuation_reference.service.connection = shared_connection
+    try:
+        ref_list = valuation_reference.estimation_references(
+            father, search=suffix, period="daily", period_reference=today.isoformat(),
+        )
+        assert [item["id"] for item in ref_list["items"]] == [estimation["id"]]
+        assert valuation_reference.estimation_references(
+            father, search=suffix, period="daily", period_reference=(today - timedelta(days=10)).isoformat(),
+        )["total"] == 0
+        assert any(
+            item["id"] == filter_tasks["general"]
+            for item in service.eligible_valuations(
+                {"search": suffix, "period": "monthly", "periodReference": today.isoformat()}
+            )["items"]
+        )
+        assert service.eligible_valuations(
+            {"search": suffix, "period": "daily", "periodReference": (today - timedelta(days=10)).isoformat()}
+        )["total"] == 0
+        expect_error(
+            lambda: service.eligible_estimations("completion", today.isoformat(), period="quarterly"),
+            "invalid_request",
+        )
+        uc_valuation = service.create_task(
+            {
+                **payload("valuation-general", f"UC Valuation {suffix}"),
+                "branch": "Kurnool",
+                "referenceEstimationId": estimation["id"],
+            },
+            father,
+        )
+        assert uc_valuation["referenceEstimationId"] == estimation["id"]
+        assert uc_valuation["referenceEstimationSnapshotId"]
+        assert uc_valuation["linkedEstimationId"] == "" and uc_valuation["branch"] == "Kurnool"
+        ref_detail = valuation_reference.estimation_reference(
+            uc_valuation["referenceEstimationId"], uc_valuation["referenceEstimationSnapshotId"], father,
+        )
+        assert ref_detail["propertyType"] == "residential" and ref_detail["components"][0]["estimatedCost"] == 100000.0
+        expect_error(
+            lambda: service.create_task(
+                {**payload("valuation-agricultural", f"Agri {suffix}"), "referenceEstimationId": estimation["id"]},
+                father,
+            ),
+            "invalid_request",
+        )
+    finally:
+        valuation_reference.service.connection = orig_val_ref_conn
+
     listed = service.list_tasks({"search": suffix, "limit": 10})
     assert listed["total"] >= 3
     assert service.list_tasks({"search": "valuation-general", "limit": 10})["total"] >= 1

@@ -118,6 +118,8 @@
     copy.latestInstitutionArtifact = copy.latestInstitutionArtifact || null;
     copy.finalInstitutionArtifact = copy.finalInstitutionArtifact || null;
     copy.linkedEstimationId = copy.linkedEstimationId || "";
+    copy.referenceEstimationId = copy.referenceEstimationId || "";
+    copy.referenceEstimationSnapshotId = copy.referenceEstimationSnapshotId || "";
     copy.estimationSummary = copy.estimationSummary || null;
     copy.progressSummary = copy.progressSummary || null;
     copy.completedAt = copy.completedAt || null;
@@ -303,12 +305,16 @@
   }
 
   async function eligibleEstimations(reportKey, assignedDate, options = {}) {
-    const endpoint = reportKey === "revaluation" ? "/api/valuations/eligible" : "/api/estimations/eligible";
+    const endpoint = reportKey === "revaluation" ? "/api/valuations/eligible"
+      : reportKey === "valuation-general" ? "/api/valuation/estimations" : "/api/estimations/eligible";
     const payload = await BusinessApi.get(endpoint, {
       reportKey, assignedDate, search: options.search || "", institution: options.institution || "",
-      status: options.status || "", offset: options.offset || 0, limit: options.limit || 20,
+      status: options.status || "", period: options.period || "", periodReference: options.periodReference || "",
+      offset: options.offset || 0, limit: options.limit || 20,
     });
-    payload.items.forEach((task) => cacheRemote(task, remoteTasks.get(task.id), true));
+    if (reportKey !== "valuation-general") {
+      payload.items.forEach((task) => cacheRemote(task, remoteTasks.get(task.id), true));
+    }
     return payload;
   }
 

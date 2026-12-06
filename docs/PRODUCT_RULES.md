@@ -405,14 +405,26 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   combined amounts never multiply again. Building value is the sum of assessed
   floor/group totals, not a separate override. Plot-only reports omit these controls.
 - Proposed and Under Construction General Valuation/Revaluation offer an optional
-  issued-estimate reference, or N/A with manual construction-cost entries. The
-  reference stores the selected immutable snapshot/revision and selected final
-  component costs; it does not create a Progress/Completion lock. Later estimate
-  revisions are not imported automatically. Adopted costs remain editable in the
-  valuation without modifying the source estimate. Combined estimate totals are
-  never multiplied by typical-floor counts again. Estimate configuration may
-  populate floor names/counts, but must not populate assessed floor values.
-  Existing and plot-only properties omit estimate linkage and cover cost notes.
+  issued-estimate reference, or N/A with manual construction-cost entries. At
+  assignment creation, General Property Valuation also offers an optional
+  reference estimate selector (Completed or Closed issued estimates); selecting
+  one pre-fills editable institution, branch, applicant name, and property
+  description fields on the assignment, and initializes a new valuation draft as
+  Under Construction (editable) with floor structure (names/counts) and editable
+  adopted construction-cost rows from the pinned snapshot, while keeping assessed
+  floor values blank for on-site inspection and still retaining the in-form
+  estimate lookup. The reference stores the selected immutable snapshot/revision
+  and selected final component costs; it does not create a Progress/Completion
+  lock. Later estimate revisions are not imported automatically. Adopted costs
+  remain editable in the valuation without modifying the source estimate.
+  Combined estimate totals are never multiplied by typical-floor counts again.
+  Estimate configuration may populate floor names/counts, but must not populate
+  assessed floor values. Existing and plot-only properties omit estimate linkage
+  and cover cost notes.
+- Reference-report selection windows (Progress, Completion, General Valuation
+  reference estimates, and Re-Valuation) support filtering by search,
+  institution, status (Completed/Closed), and duration period (All time, Daily,
+  Weekly, Monthly, or Yearly).
 - Estimated construction costs follow floor-wise assessment. Blank is unknown,
   not zero. For Under Construction, construction as on date equals Building
   value; balance equals the adopted estimated total less Building value. Keep

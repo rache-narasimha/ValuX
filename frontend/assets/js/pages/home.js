@@ -36,10 +36,20 @@
     document.getElementById(id).textContent = value;
   }
 
+  const allTasksToggle = document.getElementById("dashboard-all-tasks");
   const myTasksToggle = document.getElementById("dashboard-assigned-to-me");
   const currentUser = WorkflowAccess.currentUser();
   const myAssigneeId = currentUser.databaseId;
   let assignedToMe = initial.get("assignedToMe") === "1";
+
+  function setAssignedScope(next) {
+    assignedToMe = Boolean(next);
+    const url = new URL(window.location.href);
+    if (assignedToMe) url.searchParams.set("assignedToMe", "1");
+    else url.searchParams.delete("assignedToMe");
+    history.replaceState(null, "", url);
+    render();
+  }
 
   function myTasks(tasks) {
     return assignedToMe ? tasks.filter(task => myAssigneeId && task.assigneeId === myAssigneeId) : tasks;
@@ -242,6 +252,7 @@
   function render() {
     const financeTasks = groupTasks();
     const tasks = myTasks(financeTasks);
+    allTasksToggle?.setAttribute("aria-pressed", String(!assignedToMe));
     myTasksToggle.setAttribute("aria-pressed", String(assignedToMe));
     const periodTasks = tasks.filter((task) => TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
     const statusTasks = useStatusDates ? tasks.filter((task) => TaskStore.matchesPeriod(
@@ -352,14 +363,8 @@
     selectedFinanceInstitution = event.target.value;
     render();
   });
-  myTasksToggle.addEventListener("click", () => {
-    assignedToMe = !assignedToMe;
-    const url = new URL(window.location.href);
-    if (assignedToMe) url.searchParams.set("assignedToMe", "1");
-    else url.searchParams.delete("assignedToMe");
-    history.replaceState(null, "", url);
-    render();
-  });
+  allTasksToggle?.addEventListener("click", () => setAssignedScope(false));
+  myTasksToggle.addEventListener("click", () => setAssignedScope(true));
   document.getElementById("recent-status-filter").addEventListener("change", render);
   window.addEventListener("sln:tasks-changed", render);
   window.addEventListener("sln:payment-updated", render);

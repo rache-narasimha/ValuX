@@ -22,17 +22,29 @@ def handle_get(handler, path: str) -> bool:
     reference_match = re.fullmatch(r"/api/valuation/estimations/([^/]+)", path)
     if path == "/api/valuation/estimations" or reference_match:
         try:
+            from ..workflow.service import WorkflowError
             from .valuation_reference import estimation_reference, estimation_references
             session = auth_routes.require_full_session(handler)
             query = parse_qs(urlparse(handler.path).query)
             if reference_match:
                 result = estimation_reference(unquote(reference_match.group(1)), (query.get("snapshotId") or [""])[-1], session)
             else:
-                result = estimation_references(session, search=(query.get("search") or [""])[-1], offset=(query.get("offset") or [0])[-1])
+                result = estimation_references(
+                    session,
+                    search=(query.get("search") or [""])[-1],
+                    offset=(query.get("offset") or [0])[-1],
+                    limit=(query.get("limit") or [20])[-1],
+                    institution=(query.get("institution") or [""])[-1],
+                    status=(query.get("status") or [""])[-1],
+                    period=(query.get("period") or [""])[-1],
+                    period_reference=(query.get("periodReference") or [""])[-1],
+                )
             handler.send_json({"ok": True, **result})
-        except (ValueError, service.ReportDataError, AuthError) as error:
+        except (ValueError, WorkflowError, service.ReportDataError, AuthError) as error:
             if isinstance(error, ValueError):
                 error = service.ReportDataError("Invalid estimation search.")
+            elif isinstance(error, WorkflowError):
+                error = service.ReportDataError(str(error), error.status, error.code)
             _error(handler, error)
         return True
     draft_match = re.fullmatch(r"/api/tasks/([^/]+)/draft", path)

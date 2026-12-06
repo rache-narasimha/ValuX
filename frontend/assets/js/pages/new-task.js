@@ -30,12 +30,19 @@
   const linkedSearch = document.getElementById("estimation-picker-search");
   const linkedInstitution = document.getElementById("estimation-picker-institution");
   const linkedStatus = document.getElementById("estimation-picker-status");
+  const linkedPeriod = document.getElementById("estimation-picker-period");
+  const linkedPeriodRefWrap = document.getElementById("estimation-picker-period-ref-wrap");
+  const linkedPeriodRefLabel = document.getElementById("estimation-picker-period-ref-label");
+  const linkedPeriodRefHost = document.getElementById("estimation-picker-period-ref-host");
+  const clearLinkedButton = document.getElementById("clear-linked-estimation");
   const linkedMore = document.getElementById("estimation-picker-more");
   const currentUser = WorkflowAccess.currentUser();
   let examplesVisible = true;
   let hasUnsavedChanges = false;
   let linkedOffset = 0;
   let linkedRows = [];
+  let linkedPeriodReference = ValuxTime.todayDate();
+  let selectedLinkedCandidate = null;
   let linkedSearchTimer = null;
   let pendingSimilarTask = null;
   const picker = EmployeePicker.mount(document.getElementById("assignee-picker"), {
@@ -108,7 +115,10 @@
   }
 
   function isRevaluation() { return reportType.value === "revaluation"; }
+  function isOptionalValuationReference() { return reportType.value === "valuation" && valuationType.value === "general"; }
   function needsLinkedReport() { return ["progress", "completion", "revaluation"].includes(reportType.value); }
+  function supportsLinkedPicker() { return needsLinkedReport() || isOptionalValuationReference(); }
+  function activeEligibleKey() { return isOptionalValuationReference() ? "valuation-general" : reportType.value; }
   function linkedReportName() { return isRevaluation() ? "valuation" : "estimation"; }
   function linkedRequiredMessage() {
     return isRevaluation() ? "Select a Completed or Closed valuation before creating this assignment."
@@ -119,18 +129,29 @@
     valuationWrap.hidden = reportType.value !== "valuation";
     valuationType.required = reportType.value === "valuation";
     if (reportType.value !== "valuation") valuationType.value = "";
-    const linkedReport = needsLinkedReport();
+    const linkedReport = supportsLinkedPicker();
+    const optionalReference = isOptionalValuationReference();
     linkedEstimationWrap.hidden = !linkedReport;
     linkedEstimation.required = false;
     if (linkedReport) {
-      linkedEstimationWrap.querySelector("label").textContent = `Linked ${linkedReportName()} report`;
-      document.getElementById("linked-estimation-selection").textContent = selectedEstimationLabel(null);
+      const label = linkedEstimationWrap.querySelector("label");
+      label.classList.toggle("required", !optionalReference);
+      label.textContent = optionalReference
+        ? "Reference estimate report (Optional)"
+        : `Linked ${linkedReportName()} report`;
+      if (!linkedEstimation.value) {
+        document.getElementById("linked-estimation-selection").textContent = selectedEstimationLabel(null);
+      }
       document.getElementById("linked-estimation-help").textContent = isRevaluation()
         ? "Choose a Completed or Closed valuation to start the Re-Valuation."
-        : "Choose one finalized eligible estimation. Search and filtering are available in the selection window.";
+        : optionalReference
+          ? "Optional for Under Construction valuations. Selecting an estimate pre-fills editable assignment details and Under Construction estimated component costs."
+          : "Choose one finalized eligible estimation. Search and filtering are available in the selection window.";
+      clearLinkedButton.hidden = !(optionalReference && linkedEstimation.value);
     }
     else {
       linkedEstimation.value = "";
+      clearLinkedButton.hidden = true;
       setLinkedIdentity(false);
     }
   }
@@ -145,16 +166,68 @@
   }
 
   function selectedEstimationLabel(candidate) {
-    return candidate ? `${candidate.id} · ${candidate.customerName} · ${candidate.propertyBrief}` : `Choose an eligible ${linkedReportName()} report`;
+    if (candidate) return `${candidate.id} · ${candidate.customerName} · ${candidate.propertyBrief}`;
+    return isOptionalValuationReference()
+      ? "Optional — choose a reference estimate report"
+      : `Choose an eligible ${linkedReportName()} report`;
   }
 
   function selectLinkedEstimation(candidate) {
+    selectedLinkedCandidate = candidate || null;
     linkedEstimation.innerHTML = '<option value="">Select a finalized estimation report</option>';
     if (candidate) linkedEstimation.add(new Option(selectedEstimationLabel(candidate), candidate.id));
     linkedEstimation.value = candidate?.id || "";
     document.getElementById("linked-estimation-selection").textContent = selectedEstimationLabel(candidate);
+    clearLinkedButton.hidden = !(isOptionalValuationReference() && candidate);
     applyLinkedEstimation();
     hasUnsavedChanges = true;
+  }
+
+  function renderLinkedPeriodReference() {
+    const activePeriod = linkedPeriod.value;
+    linkedPeriodRefWrap.hidden = !activePeriod;
+    linkedPeriodRefHost.innerHTML = "";
+    if (!activePeriod) return;
+    const iso = ValuxTime.isoDate(linkedPeriodReference);
+    let control;
+    if (activePeriod === "monthly") {
+      linkedPeriodRefLabel.textContent = "Month";
+      control = document.createElement("input");
+      control.type = "month";
+      control.value = iso.slice(0, 7);
+      control.addEventListener("change", () => {
+        const parsed = ValuxTime.parseDate(`${control.value}-01`);
+        if (parsed) linkedPeriodReference = parsed;
+        loadLinkedEstimations(true);
+      });
+    } else if (activePeriod === "yearly") {
+      linkedPeriodRefLabel.textContent = "Year";
+      control = document.createElement("select");
+      const currentYear = ValuxTime.todayDate().getUTCFullYear();
+      const selectedYear = linkedPeriodReference.getUTCFullYear();
+      const minYear = Math.min(currentYear - 5, selectedYear);
+      const maxYear = Math.max(currentYear + 1, selectedYear);
+      for (let year = maxYear; year >= minYear; year -= 1) {
+        control.add(new Option(String(year), String(year), year === selectedYear, year === selectedYear));
+      }
+      control.addEventListener("change", () => {
+        const parsed = ValuxTime.parseDate(`${control.value}-01-01`);
+        if (parsed) linkedPeriodReference = parsed;
+        loadLinkedEstimations(true);
+      });
+    } else {
+      linkedPeriodRefLabel.textContent = activePeriod === "weekly" ? "Week of" : "Date";
+      control = document.createElement("input");
+      control.type = "date";
+      control.value = iso;
+      control.addEventListener("change", () => {
+        const parsed = ValuxTime.parseDate(control.value);
+        if (parsed) linkedPeriodReference = parsed;
+        loadLinkedEstimations(true);
+      });
+    }
+    control.id = "estimation-picker-period-reference";
+    linkedPeriodRefHost.append(control);
   }
 
   function renderLinkedResults(total) {
@@ -175,8 +248,9 @@
     linkedMore.disabled = true;
     linkedResults.setAttribute("aria-busy", "true");
     try {
-      const result = await TaskStore.eligibleEstimations(reportType.value, assignedDate.value, {
+      const result = await TaskStore.eligibleEstimations(activeEligibleKey(), assignedDate.value, {
         search: linkedSearch.value, institution: linkedInstitution.value, status: linkedStatus.value,
+        period: linkedPeriod.value, periodReference: linkedPeriod.value ? ValuxTime.isoDate(linkedPeriodReference) : "",
         offset: linkedOffset, limit: 20,
       });
       linkedRows.push(...result.items.filter((item) => !linkedRows.some((existing) => existing.id === item.id)));
@@ -194,11 +268,14 @@
   }
 
   function openLinkedPicker() {
-    if (!needsLinkedReport() || !assignedDate.value) return;
+    if (!supportsLinkedPicker() || !assignedDate.value) return;
     document.getElementById("linked-estimation-title").textContent = `Select ${linkedReportName()} report`;
     document.getElementById("linked-estimation-description").textContent = isRevaluation()
       ? "Search Completed and Closed valuations and select the original report."
-      : "Search the eligible finalized estimates and select one report for this task.";
+      : isOptionalValuationReference()
+        ? "Search Completed and Closed issued estimates to pre-fill this Under Construction valuation."
+        : "Search the eligible finalized estimates and select one report for this task.";
+    renderLinkedPeriodReference();
     linkedModal.hidden = false;
     document.body.classList.add("modal-open");
     loadLinkedEstimations(true);
@@ -211,18 +288,20 @@
   }
 
   function applyLinkedEstimation() {
-    const linked = TaskStore.get(linkedEstimation.value);
+    const linked = selectedLinkedCandidate?.id === linkedEstimation.value
+      ? selectedLinkedCandidate : TaskStore.get(linkedEstimation.value);
     if (!linked) { setLinkedIdentity(false); return; }
     institutionType.value = linked.institutionType;
     refreshInstitutions();
-    if (isRevaluation() && !Array.from(institution.options).some((option) => option.value === linked.institutionCode)) {
+    if ((isRevaluation() || isOptionalValuationReference())
+        && !Array.from(institution.options).some((option) => option.value === linked.institutionCode)) {
       institution.add(new Option(linked.institutionName, linked.institutionCode));
     }
     institution.value = linked.institutionCode;
     branch.value = linked.branch;
     customerName.value = linked.customerName;
     propertyBrief.value = linked.propertyBrief;
-    setLinkedIdentity(true);
+    setLinkedIdentity(needsLinkedReport());
   }
 
   function refreshDates() {
@@ -261,8 +340,11 @@
     const reportKey = reportType.value === "valuation" ? `valuation-${valuationType.value}` : reportType.value;
     if (needsLinkedReport() && !linkedEstimation.value) throw new Error(linkedRequiredMessage());
     const original = isRevaluation() ? TaskStore.get(linkedEstimation.value) : null;
+    const referenceEstimate = isOptionalValuationReference() && linkedEstimation.value ? selectedLinkedCandidate : null;
     const selectedInstitution = original ? { name: original.institutionName }
-      : (window.INSTITUTIONS[institutionType.value] || []).find((item) => item.code === institution.value);
+      : (window.INSTITUTIONS[institutionType.value] || []).find((item) => item.code === institution.value)
+        || (referenceEstimate && referenceEstimate.institutionCode === institution.value
+          ? { name: referenceEstimate.institutionName } : null);
     if (!selectedInstitution) throw new Error("Select a valid bank or NBFC.");
     const selectedAssignee = picker.value();
     const assigneeReference = picker.id();
@@ -278,8 +360,10 @@
       customerName: customerName.value,
       propertyBrief: propertyBrief.value,
       reportKey,
-      linkedEstimationId: isRevaluation() ? "" : linkedEstimation.value,
+      linkedEstimationId: needsLinkedReport() && !isRevaluation() ? linkedEstimation.value : "",
       linkedValuationId: isRevaluation() ? linkedEstimation.value : "",
+      referenceEstimationId: referenceEstimate ? referenceEstimate.id : "",
+      referenceEstimationSnapshotId: referenceEstimate ? (referenceEstimate.snapshotId || "") : "",
       assignee: assigneeReference,
       priority: document.getElementById("priority").value,
       assignedDate: assignedDate.value,
@@ -322,8 +406,13 @@
     refreshReportType();
     refreshAssignmentExamples();
   });
-  valuationType.addEventListener("change", refreshAssignmentExamples);
+  valuationType.addEventListener("change", () => {
+    selectLinkedEstimation(null);
+    refreshReportType();
+    refreshAssignmentExamples();
+  });
   linkedEstimation.addEventListener("change", () => { applyLinkedEstimation(); hasUnsavedChanges = true; });
+  clearLinkedButton.addEventListener("click", () => selectLinkedEstimation(null));
   assignedDate.addEventListener("change", () => {
     refreshDates();
     if (["progress", "completion"].includes(reportType.value)) selectLinkedEstimation(null);
@@ -340,6 +429,10 @@
   });
   linkedMore.addEventListener("click", () => loadLinkedEstimations(false));
   [linkedInstitution, linkedStatus].forEach((field) => field.addEventListener("change", () => loadLinkedEstimations(true)));
+  linkedPeriod.addEventListener("change", () => {
+    renderLinkedPeriodReference();
+    loadLinkedEstimations(true);
+  });
   linkedSearch.addEventListener("input", () => {
     window.clearTimeout(linkedSearchTimer);
     linkedSearchTimer = window.setTimeout(() => loadLinkedEstimations(true), 300);
