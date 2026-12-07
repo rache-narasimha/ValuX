@@ -92,7 +92,13 @@
       submit(event.currentTarget, async () => {
         const form = new FormData(event.currentTarget);
         const result = await request("/api/auth/login", { identifier: form.get("identifier"), password: form.get("password") });
-        context = { ...context, user: result.user, next: result.next };
+        context = {
+          ...context,
+          user: result.user,
+          next: result.next,
+          invitedEmail: result.invitedEmail || null,
+          canConfirmInvitedEmail: Boolean(result.canConfirmInvitedEmail),
+        };
         routeStep(result.next);
       });
     });
@@ -160,13 +166,41 @@
     });
   }
 
-  function emailSetupView() {
-    render(`${head("Confirm your email address", "Enter the email where you received your temporary password, or enter another email you want to use for password recovery and notifications.", "4")}
+  function emailSetupView(customMode = false) {
+    const invitedEmail = context?.invitedEmail || "";
+    const canConfirm = Boolean(!customMode && context?.canConfirmInvitedEmail && invitedEmail);
+    const purposeBox = `<div class="auth-email-purpose"><strong>This email will be used for:</strong><ul><li>Sign-in &amp; password recovery</li><li>Completed report emails &amp; work alerts</li></ul></div>`;
+    if (canConfirm) {
+      render(`${head("Confirm your email", "We sent your setup password to:", "4")}
+        <form class="auth-form" id="invited-email-form">
+          <span data-form-message></span>
+          <div class="auth-email-callout">${escape(invitedEmail)}</div>
+          ${purposeBox}
+          <button class="auth-primary" type="submit">Continue with ${escape(invitedEmail)}</button>
+          <button class="auth-secondary" id="use-different-email" type="button">Use a different email</button>
+        </form>`);
+      document.getElementById("use-different-email").addEventListener("click", () => emailSetupView(true));
+      document.getElementById("invited-email-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        submit(event.currentTarget, async () => {
+          const result = await request("/api/auth/email", { useInvited: true });
+          context = { ...context, user: result.user, invitedEmail: null, canConfirmInvitedEmail: false };
+          if (result.signedIn) location.assign(safeDestination());
+          else routeStep(result.next);
+        });
+      });
+      return;
+    }
+    const prefill = !customMode ? escape(invitedEmail) : "";
+    render(`${head("Set your primary email", "Keep your invite email or enter a preferred address.", "4")}
       <form class="auth-form" id="email-form">
         <span data-form-message></span>
-        <div class="auth-field"><label for="recovery-email">Your email address</label><input id="recovery-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" /><small>Use the email where we sent your setup credentials to verify it for password recovery (or enter a different email if you prefer). This verified address also receives report emails and lets you sign in.</small></div>
-        <button class="auth-primary" type="submit">Send verification email</button>
+        <div class="auth-field"><label for="recovery-email">Email address</label><input id="recovery-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" value="${prefill}" /></div>
+        ${purposeBox}
+        <button class="auth-primary" type="submit">Send verification link</button>
+        ${context?.canConfirmInvitedEmail && invitedEmail ? `<button class="auth-link" id="back-to-invited-email" type="button">Use ${escape(invitedEmail)} instead</button>` : ""}
       </form>`);
+    document.getElementById("back-to-invited-email")?.addEventListener("click", () => emailSetupView(false));
     document.getElementById("email-form").addEventListener("submit", (event) => {
       event.preventDefault();
       submit(event.currentTarget, async () => {
@@ -192,7 +226,7 @@
         emailVerifyView(email, error.message);
       }
     });
-    document.getElementById("change-email").addEventListener("click", emailSetupView);
+    document.getElementById("change-email").addEventListener("click", () => emailSetupView(true));
   }
 
   function mfaLoginView(recovery = false) {

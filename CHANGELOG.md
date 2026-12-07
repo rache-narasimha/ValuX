@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.6] - 2026-12-07
+
+### Fixes
+- **Revaluation Manual-Entry Detection:** Updated `revaluation_inputs` in `backend/app/reports/service.py` to ignore locked task institution metadata keys (`institution.type`, `bank.name`, `bank.branch`) when determining `revaluationManualEntry`.
+- **Regression Suite Isolation & Tooling:** Updated `tests/test_preparation_corrections.py` for locked valuation bank metadata, isolated seeded employees in `tests/test_workflow_digest.py`, and replaced `rg` with standard `grep` in `tests/browser_role_smoke.sh`.
+
+## [1.0.5] - 2026-12-07
+
+### Changes
+- **Activation Email Screen Clarity:** Refined `auth.js` and `components.css` with a highlighted invited-email callout (`.auth-email-callout`) and concise bullet box (`.auth-email-purpose`) emphasizing sign-in, password recovery, completed report emails, and work alerts.
+
+## [1.0.4] - 2026-12-07
+
+### Changes
+- **Invited-Email 1-Click Activation Confirmation:** Added auth migration `007_invited_email.sql` (`invited_email`, `invited_email_sent_at`), `--email` / `--send-invite` operator CLI support, 1-click confirmation (`useInvited`) on `/api/auth/email` when the temporary password was emailed by the server, plus `"Continue with <email>"` / `"Use a different email address"` confirmation UI in `auth.js`, synchronized `PRODUCT_RULES.md` / `AUTHENTICATION.md`, and regression coverage in `tests/test_auth_flow.py`.
+
 ## [1.0.3] - 2026-12-07
 
 ### Changes

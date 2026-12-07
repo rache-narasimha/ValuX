@@ -292,6 +292,10 @@ try:
     )
 
     sent_emails.clear()
+    database.execute(
+        "UPDATE auth.users SET status = 'disabled' WHERE role = 'employee' AND id <> ALL(%s)",
+        ([employee_id, idle_employee_id],),
+    )
     emp_run = digest.run_employee_digests(run_date=four_day_date, test_recipients_override=["rachesai4@gmail.com"])
     by_user = {item["user_id"]: item for item in emp_run["results"]}
     assert by_user[employee["login_id"]]["status"] == "sent"

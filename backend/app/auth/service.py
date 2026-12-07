@@ -41,12 +41,26 @@ USER_ID_PATTERN = re.compile(r"^[a-z][a-z0-9._-]{2,31}$")
 DUMMY_PASSWORD_HASH = security.hash_password("ValuX-Dummy!Password2026")
 
 
+def _normalize_optional_email(email: str | None) -> str | None:
+    if email is None:
+        return None
+    cleaned = email.strip().lower()
+    if not cleaned:
+        return None
+    if not EMAIL_PATTERN.fullmatch(cleaned):
+        raise AuthError("Enter a valid email address.")
+    return cleaned
+
+
 def provision_user(
     user_id: str,
     display_name: str,
     role: str,
     temporary_password: str,
     actor: str = "operator",
+    *,
+    email: str | None = None,
+    email_sent: bool = False,
 ) -> dict[str, Any]:
     user_id = user_id.strip().lower()
     display_name = display_name.strip()
@@ -56,6 +70,8 @@ def provision_user(
         raise AuthError("Display name is required.")
     if role not in {"father", "employee"}:
         raise AuthError("Role must be father or employee.")
+    invited_email = _normalize_optional_email(email)
+    invited_sent_at = now() if (invited_email and email_sent) else None
     password_hash = security.hash_password(temporary_password)
     try:
         with connection() as database:
@@ -63,8 +79,9 @@ def provision_user(
                 """
                 INSERT INTO auth.users (
                     id, user_id, display_name, role, status, password_hash,
-                    must_change_password, activation_expires_at
-                ) VALUES (%s, %s, %s, %s, 'provisioned', %s, TRUE, %s)
+                    must_change_password, activation_expires_at,
+                    invited_email, invited_email_sent_at
+                ) VALUES (%s, %s, %s, %s, 'provisioned', %s, TRUE, %s, %s, %s)
                 RETURNING *
                 """,
                 (
@@ -74,6 +91,8 @@ def provision_user(
                     role,
                     password_hash,
                     now() + timedelta(days=ACTIVATION_DAYS),
+                    invited_email,
+                    invited_sent_at,
                 ),
             ).fetchone()
             audit(database, "account_provisioned", user["id"], actor=actor)
@@ -83,7 +102,16 @@ def provision_user(
         raise AuthError("That User ID is already assigned.", 409, "duplicate_user") from error
 
 
-def assisted_recovery(user_id: str, temporary_password: str, actor: str = "operator") -> None:
+def assisted_recovery(
+    user_id: str,
+    temporary_password: str,
+    actor: str = "operator",
+    *,
+    email: str | None = None,
+    email_sent: bool = False,
+) -> dict[str, Any]:
+    invited_email = _normalize_optional_email(email)
+    invited_sent_at = now() if (invited_email and email_sent) else None
     with connection() as database:
         user = database.execute(
             "SELECT * FROM auth.users WHERE user_id = %s FOR UPDATE",
@@ -96,18 +124,41 @@ def assisted_recovery(user_id: str, temporary_password: str, actor: str = "opera
         database.execute("DELETE FROM auth.mfa_credentials WHERE user_id = %s", (user["id"],))
         database.execute("DELETE FROM auth.recovery_codes WHERE user_id = %s", (user["id"],))
         database.execute("DELETE FROM auth.account_tokens WHERE user_id = %s", (user["id"],))
-        database.execute(
+        updated = database.execute(
             """
             UPDATE auth.users SET status = 'provisioned', password_hash = %s,
                 must_change_password = TRUE, activation_expires_at = %s,
                 email = NULL, pending_email = NULL, email_verified_at = NULL,
+                invited_email = %s, invited_email_sent_at = %s,
                 locked_until = NULL, updated_at = NOW()
             WHERE id = %s
+            RETURNING *
             """,
-            (password_hash, now() + timedelta(days=ACTIVATION_DAYS), user["id"]),
-        )
+            (password_hash, now() + timedelta(days=ACTIVATION_DAYS), invited_email, invited_sent_at, user["id"]),
+        ).fetchone()
         _record_password_hash(database, user["id"], password_hash)
         audit(database, "operator_assisted_recovery", user["id"], actor=actor)
+        return public_user(updated)
+
+
+def mark_invite_email_sent(user_id: str, email: str, actor: str = "operator") -> None:
+    """Record server-side delivery of the onboarding password to invited_email."""
+    cleaned = _normalize_optional_email(email)
+    if not cleaned:
+        raise AuthError("Enter a valid email address.")
+    with connection() as database:
+        row = database.execute(
+            """
+            UPDATE auth.users
+               SET invited_email = %s, invited_email_sent_at = NOW(), updated_at = NOW()
+             WHERE user_id = %s
+             RETURNING id
+            """,
+            (cleaned, user_id.strip().lower()),
+        ).fetchone()
+        if not row:
+            raise AuthError("User ID was not found.", 404, "not_found")
+        audit(database, "activation_invite_sent", row["id"], actor=actor)
 
 
 def set_disabled(user_id: str, disabled: bool, actor: str = "operator") -> None:
@@ -451,9 +502,79 @@ def resend_email_verification(session):
         return token, user
 
 
-def verify_email_token(raw_token: str, current_session=None):
+def _finalize_email_verification(
+    database,
+    user_id,
+    target_email: str,
+    current_session=None,
+    *,
+    audit_event: str = "email_verified",
+):
     from ..whatsapp import contacts
 
+    pending_phone = contacts.needs_setup(database, user_id)
+    try:
+        database.execute(
+            """
+            UPDATE auth.users
+               SET email = %s,
+                   pending_email = NULL,
+                   invited_email = NULL,
+                   invited_email_sent_at = NULL,
+                   email_verified_at = NOW(),
+                   status = %s,
+                   updated_at = NOW()
+             WHERE id = %s
+            """,
+            (target_email, "activating" if pending_phone else "active", user_id),
+        )
+    except UniqueViolation as error:
+        raise AuthError(
+            "That email address is already linked to another account. Enter a different email address.",
+            409,
+        ) from error
+    same_session = bool(
+        current_session
+        and current_session["user_id"] == user_id
+        and current_session["scope"] == "activation"
+    )
+    next_step = None
+    if same_session:
+        next_step = contacts.finish_authentication(database, user_id, current_session["id"])
+    audit(database, audit_event, user_id)
+    if not pending_phone:
+        audit(database, "activation_completed", user_id)
+    user = database.execute("SELECT * FROM auth.users WHERE id = %s", (user_id,)).fetchone()
+    return public_user(user), next_step == "complete", next_step
+
+
+def confirm_invited_email(session):
+    """Confirm the server-emailed invited_email directly without a redundant second email."""
+    if session["scope"] != "activation" or session["activation_step"] not in {"email_setup", "email_verify"}:
+        raise AuthError("Email setup is not available for this session.", 403)
+    with connection() as database:
+        user = database.execute(
+            "SELECT * FROM auth.users WHERE id = %s FOR UPDATE",
+            (session["user_id"],),
+        ).fetchone()
+        if not user or user["status"] == "disabled":
+            raise AuthError("Account is unavailable.", 403)
+        invited_email = (user.get("invited_email") or "").strip().lower()
+        if not invited_email or not user.get("invited_email_sent_at"):
+            raise AuthError(
+                "No emailed invitation address is on file for instant confirmation. Enter an email address to verify.",
+                400,
+            )
+        return _finalize_email_verification(
+            database,
+            user["id"],
+            invited_email,
+            session,
+            audit_event="email_confirmed_from_invite",
+        )
+
+
+def verify_email_token(raw_token: str, current_session=None):
     with connection() as database:
         record = database.execute(
             """
@@ -470,28 +591,7 @@ def verify_email_token(raw_token: str, current_session=None):
         if not record or record["status"] == "disabled" or record["target_email"] != record["pending_email"]:
             raise AuthError("This verification link is invalid or has expired.")
         database.execute("UPDATE auth.account_tokens SET used_at = NOW() WHERE id = %s", (record["token_id"],))
-        pending_phone = contacts.needs_setup(database, record["token_user_id"])
-        database.execute(
-            """
-            UPDATE auth.users SET email = %s, pending_email = NULL,
-                email_verified_at = NOW(), status = %s, updated_at = NOW()
-            WHERE id = %s
-            """,
-            (record["target_email"], "activating" if pending_phone else "active", record["token_user_id"]),
-        )
-        same_session = bool(
-            current_session
-            and current_session["user_id"] == record["token_user_id"]
-            and current_session["scope"] == "activation"
-        )
-        next_step = None
-        if same_session:
-            next_step = contacts.finish_authentication(database, record["token_user_id"], current_session["id"])
-        audit(database, "email_verified", record["token_user_id"])
-        if not pending_phone:
-            audit(database, "activation_completed", record["token_user_id"])
-        user = database.execute("SELECT * FROM auth.users WHERE id = %s", (record["token_user_id"],)).fetchone()
-        return public_user(user), next_step == "complete", next_step
+        return _finalize_email_verification(database, record["token_user_id"], record["target_email"], current_session)
 
 
 def request_password_reset(identifier: str):

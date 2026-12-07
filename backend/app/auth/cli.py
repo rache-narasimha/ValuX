@@ -11,9 +11,10 @@ import string
 import sys
 from getpass import getpass
 
+from . import mailer
 from .config import validate_secrets
 from .database import wait_for_database
-from .service import AuthError, assisted_recovery, provision_user, set_disabled
+from .service import AuthError, assisted_recovery, mark_invite_email_sent, provision_user, set_disabled
 
 
 def generated_password() -> str:
@@ -35,18 +36,34 @@ def password_from_operator(generate: bool) -> str:
 
 
 def provision(args) -> None:
-    password = password_from_operator(args.generate_password)
-    user = provision_user(args.user_id, args.name, args.role, password)
+    if args.send_invite and not args.email:
+        raise AuthError("--send-invite requires --email.")
+    password = password_from_operator(args.generate_password or args.send_invite)
+    user = provision_user(args.user_id, args.name, args.role, password, email=args.email)
     print(f"Provisioned {user['userId']} ({user['role']}).")
+    if args.send_invite:
+        mailer.send_activation_invite(args.email, user["userId"], user["name"], user["role"], password)
+        mark_invite_email_sent(user["userId"], args.email)
+        print(f"Onboarding credentials emailed to {args.email.strip().lower()}.")
+        return
     if args.generate_password:
         print(f"One-time activation password: {password}")
     print("Share the User ID and one-time password privately. The password expires in seven days.")
 
 
 def recover(args) -> None:
-    password = password_from_operator(args.generate_password)
-    assisted_recovery(args.user_id, password)
+    if args.send_invite and not args.email:
+        raise AuthError("--send-invite requires --email.")
+    password = password_from_operator(args.generate_password or args.send_invite)
+    user = assisted_recovery(args.user_id, password, email=args.email)
     print(f"Recovery reset completed for {args.user_id}.")
+    if args.send_invite:
+        mailer.send_activation_invite(
+            args.email, user["userId"], user["name"], user["role"], password, recovery_reset=True
+        )
+        mark_invite_email_sent(user["userId"], args.email)
+        print(f"Recovery credentials emailed to {args.email.strip().lower()}.")
+        return
     if args.generate_password:
         print(f"One-time recovery password: {password}")
     print("All sessions, MFA credentials, recovery codes, and email recovery links were revoked.")
@@ -87,11 +104,15 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--user-id", required=True)
     create.add_argument("--name", required=True)
     create.add_argument("--role", choices=("father", "employee"), required=True)
+    create.add_argument("--email", help="Optional invite email shown as the default on activation")
+    create.add_argument("--send-invite", action="store_true", help="Email generated temporary credentials to --email")
     create.add_argument("--generate-password", action="store_true")
     create.set_defaults(action=provision)
 
     recovery = commands.add_parser("recover", help="Reset an account to assisted activation")
     recovery.add_argument("--user-id", required=True)
+    recovery.add_argument("--email", help="Optional invite email shown as the default on activation")
+    recovery.add_argument("--send-invite", action="store_true", help="Email generated temporary credentials to --email")
     recovery.add_argument("--generate-password", action="store_true")
     recovery.set_defaults(action=recover)
 

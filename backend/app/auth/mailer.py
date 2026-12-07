@@ -193,3 +193,41 @@ def send_password_changed(recipient: str, display_name: str) -> None:
         f"Hello {display_name},\n\nYour ValuX password was changed. Other signed-in sessions "
         "have been signed out. If you did not make this change, contact your account operator immediately.",
     )
+
+
+def send_activation_invite(
+    recipient: str,
+    user_id: str,
+    display_name: str,
+    role: str,
+    temporary_password: str,
+    *,
+    recovery_reset: bool = False,
+) -> None:
+    """Deliver initial or assisted-recovery one-time setup credentials by email."""
+    role_label = "CEO" if role == "father" else "Employee"
+    subject = (
+        "Your ValuX Account Recovery Credentials & Setup Instructions"
+        if recovery_reset
+        else "Your ValuX Account Credentials & Setup Instructions"
+    )
+    intro = (
+        f"An account recovery reset has been completed for your ValuX {role_label} account."
+        if recovery_reset
+        else f"Your ValuX {role_label} account has been provisioned."
+    )
+    login_url = f"{APP_BASE_URL.rstrip('/')}/auth"
+    send_email(
+        recipient,
+        subject,
+        f"Hello {display_name},\n\n"
+        f"{intro}\n\n"
+        "Sign-in details:\n"
+        f"- Login URL: {login_url}\n"
+        f"- User ID  : {user_id}\n"
+        f"- Temporary Password (expires in 7 days): {temporary_password}\n\n"
+        "Setup steps:\n"
+        "1. Replace the one-time password with your permanent password.\n"
+        "2. Set up your TOTP authenticator and save your recovery codes.\n"
+        f"3. Confirm {recipient} on the email step (or switch to a different address if you prefer).\n",
+    )

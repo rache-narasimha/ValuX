@@ -335,6 +335,43 @@ html[data-theme="dark"] .auth-primary { background: linear-gradient(135deg, #ff9
   line-height: 1.45;
 }
 
+.auth-email-callout {
+  padding: 11px 13px;
+  margin-bottom: 11px;
+  border: 1px solid var(--auth-line);
+  border-left: 3px solid var(--auth-accent);
+  border-radius: 9px;
+  background: var(--auth-accent-soft);
+  color: var(--auth-ink);
+  font-size: 0.82rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.auth-email-purpose {
+  padding: 10px 13px;
+  margin-bottom: 14px;
+  border: 1px solid var(--auth-line);
+  border-radius: 9px;
+  color: var(--auth-ink);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.auth-email-purpose strong {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 700;
+}
+
+.auth-email-purpose ul {
+  margin: 0;
+  padding-left: 17px;
+  color: var(--auth-copy);
+}
+
+.auth-email-purpose li + li { margin-top: 2px; }
+
 .auth-loading {
   display: grid;
   min-height: 220px;

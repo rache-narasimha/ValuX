@@ -181,7 +181,8 @@ try:
                                         "linkedValuationId":original["id"]}, father)
     assert revaluation["revaluationManualEntry"]
     copy = reports.get_draft(revaluation["id"], father)["payload"]
-    assert copy["values"] == {} and copy["photos"] == [] and copy["map"] is None
+    assert copy["values"] == {"institution.type": "Bank", "bank.name": "Canara Bank", "bank.branch": "Adoni"}
+    assert copy["photos"] == [] and copy["map"] is None
     assert copy["preparationMethod"] == "offline" and copy["uploadType"] == "retrospective"
     assert reports.artifact_file(original["id"], revaluation["linkedValuationArtifactId"], father)["path"].is_file()
     switch_task = workflow.create_task(task_payload("estimation", f"Distinct format roundtrip {suffix}"), father)

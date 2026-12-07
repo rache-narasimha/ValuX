@@ -304,8 +304,12 @@ def revaluation_inputs(database, original):
         "photos": [],
         "map": None,
     }
+    has_manual_values = any(
+        key not in {"institution.type", "bank.name", "bank.branch"} and val not in (None, "", [], {})
+        for key, val in values.items()
+    )
     return {"payload": copied, "schemaVersion": retained["schemaVersion"], "source": source,
-            "manual": artifact_source != "generated" or not bool(values)}
+            "manual": artifact_source != "generated" or not has_manual_values}
 
 
 def query_draft(database, task_code: str, session: dict[str, Any]):

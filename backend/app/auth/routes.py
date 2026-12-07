@@ -114,17 +114,28 @@ def _client(handler):
     return handler.client_address[0], handler.headers.get("User-Agent", "")
 
 
+def _activation_invite_context(user: dict) -> dict:
+    invited = user.get("invited_email")
+    return {
+        "invitedEmail": invited,
+        "canConfirmInvitedEmail": bool(invited and user.get("invited_email_sent_at")),
+    }
+
+
 def _auth_state(session):
     if not session:
         return {"authenticated": False}
     user = service.user_for_id(session["user_id"])
-    return {
+    payload = {
         "authenticated": session["scope"] == "full",
         "scope": session["scope"],
         "next": session["activation_step"],
         "user": service.public_user(user),
         "pendingEmail": user.get("pending_email"),
     }
+    if session["scope"] == "activation":
+        payload.update(_activation_invite_context(user))
+    return payload
 
 
 def handle_get(handler, path: str) -> bool:
@@ -215,8 +226,11 @@ def handle_post(handler, path: str) -> bool:
                 ip,
                 user_agent,
             )
+            body = {"ok": True, "next": next_step, "user": user}
+            if next_step != "mfa_login":
+                body.update(_activation_invite_context(service.user_for_id(user["id"])))
             handler.send_json(
-                {"ok": True, "next": next_step, "user": user},
+                body,
                 headers=[session_cookie(token)],
             )
             return True
@@ -263,6 +277,12 @@ def handle_post(handler, path: str) -> bool:
 
         if path == "/api/auth/email":
             session = current_session(handler, "activation")
+            if payload.get("useInvited") is True:
+                user, signed_in, next_step = service.confirm_invited_email(session)
+                handler.send_json(
+                    {"ok": True, "verified": True, "user": user, "signedIn": signed_in, "next": next_step}
+                )
+                return True
             token, user = service.begin_email_verification(session, str(payload.get("email", "")))
             if token:
                 try:

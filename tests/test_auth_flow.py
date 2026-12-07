@@ -377,6 +377,55 @@ try:
         locked.post("/api/auth/login", {"identifier": locked_id, "password": "Wrong!Password123"}, expected=401)
     assert locked.post("/api/auth/login", {"identifier": locked_id, "password": locked_password}, expected=429)["code"] == "rate_limited"
 
-    print("PASS: activation, email, MFA, recovery, roles, lockout, and Mailpit")
+    # 1-click invited email confirmation when temporary password was server-emailed.
+    invited_id = f"{PREFIX}inv"
+    invited_email = f"{invited_id}@valux.test"
+    invited_temp = strong_password()
+    invited_perm = strong_password()
+    provision_user(
+        invited_id, "QA Invited", "employee", invited_temp,
+        actor="integration-test", email=invited_email, email_sent=True,
+    )
+    inv_browser = Browser()
+    inv_browser.context()
+    login_res = inv_browser.post("/api/auth/login", {"identifier": invited_id, "password": invited_temp})
+    assert login_res["next"] == "change_password"
+    assert login_res["invitedEmail"] == invited_email and login_res["canConfirmInvitedEmail"] is True
+    assert inv_browser.post("/api/auth/change-password", {"password": invited_perm})["next"] == "mfa_setup"
+    inv_setup = inv_browser.post("/api/auth/mfa/setup", {})
+    inv_browser.post("/api/auth/mfa/enroll", {"code": security.totp_code(inv_setup["secret"])})
+    assert inv_browser.post("/api/auth/mfa/recovery-codes/confirm", {})["next"] == "email_setup"
+    ctx_mid = inv_browser.context()
+    assert ctx_mid["invitedEmail"] == invited_email and ctx_mid["canConfirmInvitedEmail"] is True
+    confirm_res = inv_browser.post("/api/auth/email", {"useInvited": True})
+    assert confirm_res["verified"] is True and confirm_res["user"]["email"] == invited_email
+    if whatsapp_config.REQUIRE_VERIFICATION:
+        assert confirm_res["next"] == "whatsapp_setup" and confirm_res["signedIn"] is False
+    else:
+        assert confirm_res["next"] == "complete" and confirm_res["signedIn"] is True
+
+    # Colliding invited_email returns 409 cleanly and allows choosing another email via verification link.
+    dup_id = f"{PREFIX}dup"
+    dup_alt_email = f"{dup_id}-alt@valux.test"
+    dup_temp = strong_password()
+    dup_perm = strong_password()
+    provision_user(
+        dup_id, "QA Duplicate Invite", "employee", dup_temp,
+        actor="integration-test", email=father_email, email_sent=True,
+    )
+    dup_browser = Browser()
+    dup_browser.context()
+    assert dup_browser.post("/api/auth/login", {"identifier": dup_id, "password": dup_temp})["canConfirmInvitedEmail"] is True
+    dup_browser.post("/api/auth/change-password", {"password": dup_perm})
+    dup_setup = dup_browser.post("/api/auth/mfa/setup", {})
+    dup_browser.post("/api/auth/mfa/enroll", {"code": security.totp_code(dup_setup["secret"])})
+    assert dup_browser.post("/api/auth/mfa/recovery-codes/confirm", {})["next"] == "email_setup"
+    assert dup_browser.post("/api/auth/email", {"useInvited": True}, expected=409)["ok"] is False
+    assert dup_browser.post("/api/auth/email", {"email": dup_alt_email})["next"] == "email_verify"
+    dup_token = token_from(mail_text(dup_alt_email, "Verify your ValuX recovery email"), "#verify-email=")
+    dup_verified = dup_browser.post("/api/auth/email/verify", {"token": dup_token})
+    assert dup_verified["user"]["email"] == dup_alt_email
+
+    print("PASS: activation, email, invited instant-confirm, MFA, recovery, roles, lockout, and Mailpit")
 finally:
     cleanup()

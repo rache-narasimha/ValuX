@@ -22,11 +22,11 @@ by the web role.
 There is no public registration.
 
 ```text
-Operator provisions User ID + one-time password
+Operator provisions User ID + one-time password (optionally emailing it to invited_email)
   → user chooses permanent password
   → user enrolls and verifies a TOTP authenticator
   → user saves one-time recovery codes
-  → user adds and verifies a recovery email
+  → user confirms server-emailed address in one click (or adds and verifies another email via link)
   → account becomes active
   → every fresh login requires password + TOTP
 ```
@@ -43,11 +43,12 @@ Provision an account and enter a one-time password without echoing it:
 
 ```sh
 docker compose exec app python -m backend.app.auth.cli provision \
-  --user-id lavk0401 --name "Lavakumar" --role employee
+  --user-id lavk0401 --name "Lavakumar" --role employee \
+  --email "lava@example.com" --send-invite
 ```
 
-Add `--generate-password` to generate and display a one-time password. Share it
-privately; it expires after seven days.
+Omit `--send-invite` (and pass `--generate-password`) to display the one-time
+password for private operator handoff instead; it expires after seven days.
 
 Assisted recovery revokes sessions, MFA, recovery codes, tokens and the old
 recovery email, then starts the complete activation flow again:

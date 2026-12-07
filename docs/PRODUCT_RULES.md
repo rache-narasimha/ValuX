@@ -880,8 +880,12 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Accounts are provisioned by an operator; there is no public registration.
 - Initial access uses an assigned User ID and one-time activation password.
 - Activation requires a permanent password, authenticator-app enrollment,
-  recovery-code acknowledgement, and verified recovery email.
-- An account is not fully activated without a verified recovery email.
+  recovery-code acknowledgement, and verified email address. When an operator
+  sends the temporary password directly to an invited email address via server
+  SMTP, confirming that same address during activation completes email
+  verification in one step; choosing a different email or provisioning without
+  server-emailed credentials requires clicking the single-use verification link.
+- An account is not fully activated without a verified email address.
 - Once active, users may sign in with User ID or verified email. Where WhatsApp
   is enabled, they may also use their verified mobile number with its country
   code. Alert consent is independent of sign-in.
