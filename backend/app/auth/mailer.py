@@ -100,6 +100,7 @@ def build_message(
     *,
     cc: list[str] | tuple[str, ...] | None = None,
     html_body: str | None = None,
+    attachments: list[tuple[str, bytes, str]] | tuple[tuple[str, bytes, str], ...] | None = None,
 ) -> EmailMessage:
     """Build a plain-text + branded HTML EmailMessage with inline ValuX logo."""
     message = EmailMessage()
@@ -124,6 +125,14 @@ def build_message(
             filename="valux-monogram.png",
             disposition="inline",
         )
+    for attachment_name, data, mime_type in attachments or ():
+        maintype, _, subtype = (mime_type or "application/octet-stream").partition("/")
+        message.add_attachment(
+            data,
+            maintype=maintype or "application",
+            subtype=subtype or "octet-stream",
+            filename=attachment_name,
+        )
     return message
 
 
@@ -134,8 +143,16 @@ def send_email(
     *,
     cc: list[str] | tuple[str, ...] | None = None,
     html_body: str | None = None,
+    attachments: list[tuple[str, bytes, str]] | tuple[tuple[str, bytes, str], ...] | None = None,
 ) -> None:
-    message = build_message(recipient, subject, body, cc=cc, html_body=html_body)
+    message = build_message(
+        recipient,
+        subject,
+        body,
+        cc=cc,
+        html_body=html_body,
+        attachments=attachments,
+    )
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
         if SMTP_USE_TLS:
             smtp.starttls(context=ssl.create_default_context())

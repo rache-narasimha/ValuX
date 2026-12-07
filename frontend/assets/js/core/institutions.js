@@ -17,6 +17,7 @@
     { type: "Bank", code: "PUB", name: "Priyadarshini Urban Co-operative Bank Ltd., Adoni", color: "#6b4f2a", active: true },
     { type: "Bank", code: "AMF", name: "Adoni Mutual Funds", color: "#476b58", active: true },
     { type: "NBFC", code: "HDBFS", name: "HDB Financial Services Limited", color: "#ed1c24", active: true },
+    { type: "NBFC", code: "MUTHOOT", name: "Muthoot Finance Limited", color: "#b91c1c", active: true },
     { type: "NBFC", code: "TYGER", name: "Tyger Capital", color: "#e57a18", active: true },
     { type: "NBFC", code: "UGRO", name: "UGRO Capital Limited", color: "#652d90", active: true },
   ];

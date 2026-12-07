@@ -147,7 +147,7 @@
       ${available ? `<div class="recovery-grid">${codes.map((code) => `<span>${escape(code)}</span>`).join("")}</div>` : message("Recovery codes were already generated. Return to the same browser session or contact the account operator if you did not save them.", "error")}
       <form class="auth-form" id="codes-form">
         <label class="auth-note"><input type="checkbox" name="saved" required /> I saved these codes somewhere private and safe.</label>
-        <button class="auth-primary" type="submit" ${available ? "" : "disabled"}>Continue to recovery email</button>
+        <button class="auth-primary" type="submit" ${available ? "" : "disabled"}>Continue to email verification</button>
       </form>`);
     document.getElementById("codes-form").addEventListener("submit", (event) => {
       event.preventDefault();
@@ -161,10 +161,10 @@
   }
 
   function emailSetupView() {
-    render(`${head("Add a recovery email", "Verification is required before your ValuX account can be activated.", "4")}
+    render(`${head("Confirm your email address", "Enter the email where you received your temporary password, or enter another email you want to use for password recovery and notifications.", "4")}
       <form class="auth-form" id="email-form">
         <span data-form-message></span>
-        <div class="auth-field"><label for="recovery-email">Recovery email</label><input id="recovery-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" /><small>You can use this verified address to sign in and recover your password.</small></div>
+        <div class="auth-field"><label for="recovery-email">Your email address</label><input id="recovery-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" /><small>Use the email where we sent your setup credentials to verify it for password recovery (or enter a different email if you prefer). This verified address also receives report emails and lets you sign in.</small></div>
         <button class="auth-primary" type="submit">Send verification email</button>
       </form>`);
     document.getElementById("email-form").addEventListener("submit", (event) => {
@@ -180,7 +180,7 @@
   function emailVerifyView(email, note = "") {
     render(`${head("Check your email", "Open the ValuX verification link to complete activation.", "5")}
       ${message(note, "success")}
-      <p class="auth-note">We sent a single-use verification link to <strong>${escape(email || "your recovery email")}</strong>. The link expires in 24 hours.</p>
+      <p class="auth-note">We sent a single-use verification link to <strong>${escape(email || "your email address")}</strong>. The link expires in 24 hours.</p>
       <div class="auth-form" style="margin-top:18px"><button class="auth-secondary" id="resend-email" type="button">Resend verification email</button><button class="auth-link" id="change-email" type="button">Use a different email</button></div>`);
     document.getElementById("resend-email").addEventListener("click", async (event) => {
       const button = event.currentTarget;
@@ -261,7 +261,7 @@
       history.replaceState(null, "", location.pathname + location.search);
       if (result.signedIn) location.assign(safeDestination());
       else if (result.next === "whatsapp_setup") routeStep(result.next);
-      else loginView("Recovery email verified. Sign in to continue.");
+      else loginView("Email verified. Sign in to continue.");
     } catch (error) {
       render(`${head("Verification unsuccessful", "The link may have expired or already been used.", "!")}${message(error.message, "error")}<button class="auth-secondary" id="return-login" type="button">Return to sign in</button>`);
       document.getElementById("return-login").addEventListener("click", () => loginView());

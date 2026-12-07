@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.3] - 2026-12-07
+
+### Changes
+- **NBFC Directory:** Added `MUTHOOT` (`Muthoot Finance Limited`, `NBFC`, `#b91c1c`) via migration `017_add_muthoot_institution.sql`, backend/frontend institution defaults, and `tests/test_reference_service.py`.
+- **Activation Email Clarity:** Updated `auth.js` email verification step (`Confirm your email address` / `Your email address`) to clarify that users should confirm the primary email where their setup credentials were sent (or choose another email if preferred).
+
+## [1.0.2] - 2026-12-06
+
+### Fixes
+- **Task-Linked Valuation Pages:** Removed duplicate local `service as report_service` import shadowing inside `page_context_script` in `backend/app/workflow/routes.py` (`UnboundLocalError` on `/valuation/general?task=...` and `/valuation/agricultural?task=...`) and added regression coverage in `tests/test_workflow_routes.py`.
+
+## [1.0.1] - 2026-12-06
+
+### Changes
+- **Online Generate Split Menu:** Added a split/dropdown Generate action across General Valuation, Agricultural Valuation, Progress/Completion, and Estimation (including Estimation Review) supporting local downloads (`DOCX`/`XLSX` and `PDF`) and online-only **Generate & Send Email** (Work Note prompt, marks task `Completed`, keeps authoritative `.docx`/`.xlsx` artifact in R2).
+- **Completion Email Delivery & Attachment Cap:** Added `backend/app/reports/email_delivery.py` and attachment support in `backend/app/auth/mailer.py` to email active verified CEO (`To`) and employee (`CC`) accounts with a strict `<= 4.5 MB` (`4,500,000` bytes) cap, re-encoding oversized `.docx` embedded raster images cleanly or omitting oversized non-DOCX attachments with a direct ValuX link; added preflight checks and `tests/test_report_email_delivery.py`.
+
 ## [1.0.0] - 2026-12-06
 
 Initial production go-live release for ValuX / SLN Property Reports (`https://app.valuxtech.com`).

@@ -455,26 +455,56 @@
     };
   }
 
-  async function requestReport(mode) {
-    if (!element("processing").hidden) return;
+  function validateProgressBeforeGenerate() {
+    if (!element("processing").hidden) return false;
     const issues = validate();
     element("validation-message").hidden = !issues.length;
     ValuxUI.paintReportIssues(element("validation-message"), issues, "Complete these items first");
-    if (issues.length) { showSection(sections().indexOf("photos"), true); return; }
+    if (issues.length) { showSection(sections().indexOf("photos"), true); return false; }
+    if (!previewId) {
+      window.alert("Please preview the latest report before downloading the DOCX.");
+      return false;
+    }
+    return true;
+  }
+
+  async function requestReport(mode, options = {}) {
+    if (!element("processing").hidden) return null;
+    const issues = validate();
+    element("validation-message").hidden = !issues.length;
+    ValuxUI.paintReportIssues(element("validation-message"), issues, "Complete these items first");
+    if (issues.length) { showSection(sections().indexOf("photos"), true); return null; }
     if (mode === "generate" && !previewId) {
       window.alert("Please preview the latest report before downloading the DOCX.");
-      return;
+      return null;
     }
+    const format = options.format || "docx";
+    const completeAndEmail = Boolean(options.completeAndEmail);
+    const workNote = options.workNote || "";
     element("processing").hidden = false;
-    element("processing-title").textContent = mode === "preview" ? "Rendering report preview" : "Generating Word report";
-    element("processing-stage").textContent = "Building the certificate, calculations and photo pages…";
+    element("processing-title").textContent = mode === "preview"
+      ? "Rendering report preview"
+      : completeAndEmail
+        ? `Generating ${format.toUpperCase()} & emailing team`
+        : `Generating ${format.toUpperCase()} report`;
+    element("processing-stage").textContent = format === "pdf" && mode !== "preview"
+      ? "Building the Word report and converting it to PDF…"
+      : "Building the certificate, calculations and photo pages…";
     const cancel = mode === "preview" ? ReportProcessing.cancellation(element("processing")) : null;
     try {
       await persistDraftNow();
-      const response = await fetch(`/api/progress/${mode}`, { method: "POST", signal: cancel?.signal, headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(ReportData.requestPayload(payload())) });
+      const bodyPayload = payload();
+      if (mode === "generate") {
+        bodyPayload.format = format;
+        if (completeAndEmail) {
+          bodyPayload.completeAndEmail = true;
+          bodyPayload.workNote = workNote;
+        }
+      }
+      const response = await fetch(`/api/progress/${mode}`, { method: "POST", signal: cancel?.signal, headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(ReportData.requestPayload(bodyPayload)) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "The report could not be generated.");
-      if (cancel?.signal.aborted) return;
+      if (cancel?.signal.aborted) return null;
       if (mode === "preview") {
         element("preview-frame").src = result.preview;
         element("preview-modal").hidden = false;
@@ -483,20 +513,24 @@
         element("generate-docx").disabled = false;
         element("status").textContent = "Preview ready";
       } else {
-        const link = document.createElement("a");
-        link.href = result.download;
-        link.download = result.filename || "Progress_Completion_Report.docx";
-        document.body.append(link);
-        link.click();
-        link.remove();
-        window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format: "docx", download: result.download, filename: result.filename, progressSummary: result.summary, registered: result.registered === true, task: result.task || null } }));
+        if (!completeAndEmail) {
+          const link = document.createElement("a");
+          link.href = result.download;
+          link.download = result.filename || `Progress_Completion_Report.${format}`;
+          document.body.append(link);
+          link.click();
+          link.remove();
+        }
+        window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format, download: result.download, filename: result.filename, progressSummary: result.summary, registered: result.registered === true, task: result.task || null } }));
         generatedChangeAcknowledged = false;
-        element("status").textContent = "DOCX generated";
+        element("status").textContent = completeAndEmail ? "Generated & Completed" : `${format.toUpperCase()} generated`;
+        return result;
       }
     } catch (error) {
-      if (cancel?.signal.aborted) return;
+      if (cancel?.signal.aborted) return null;
       window.alert(reportErrorMessage(error, "The report could not be generated. Check your connection and try again."));
       element("status").textContent = "Report generation failed";
+      return null;
     } finally {
       if (cancel?.signal.aborted) element("status").textContent = "Preview cancelled";
       cancel?.dispose();
@@ -577,7 +611,18 @@
     element("previous").addEventListener("click", () => showSection(state.current - 1, true));
     element("next").addEventListener("click", () => showSection(state.current + 1, true));
     element("preview-report").addEventListener("click", () => requestReport("preview"));
-    element("generate-docx").addEventListener("click", () => requestReport("generate"));
+    ValuxGenerateMenu.attach(element("generate-docx"), {
+      originalFormat: "docx",
+      originalLabel: "Download DOCX",
+      pdfLabel: "Download PDF",
+      emailOriginalLabel: "Generate DOCX & Send Email",
+      emailPdfLabel: "Generate PDF & Send Email",
+      direction: "up",
+      taskCode: () => ReportData.taskCode || "",
+      canCompleteAndEmail: () => ValuxGenerateMenu.canCompleteTask(currentTask()),
+      validateBeforePrompt: () => validateProgressBeforeGenerate(),
+      onSelect: (opts) => requestReport("generate", opts),
+    });
     element("close-preview").addEventListener("click", () => { element("preview-modal").hidden = true; });
     element("preview-modal").addEventListener("click", (event) => { if (event.target === element("preview-modal")) element("preview-modal").hidden = true; });
     element("discard-draft").addEventListener("click", async () => { if (!window.confirm("Discard this progress/completion draft? The retained report will become outdated and must be previewed and generated again.")) return; try { markDirty(); await ReportData.discard(DRAFT_KEY); state.details = {}; reportDefaults.clear(); state.bank = { releases: [] }; state.photos = []; state.map = null; loadLinkedEstimate(state.linkedEstimationId); element("status").textContent = "Draft discarded"; renderPhotos(); } catch (error) { element("status").textContent = error.message || "Draft could not be discarded"; } });

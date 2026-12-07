@@ -64,6 +64,10 @@ try:
     custom = next(item for item in reset_items if item["code"] == code)
     assert custom["active"] is False
     assert next(item for item in reset_items if item["code"] == "CANARA")["active"] is True
+    muthoot = next(item for item in reset_items if item["code"] == "MUTHOOT")
+    assert muthoot["name"] == "Muthoot Finance Limited"
+    assert muthoot["type"] == "NBFC"
+    assert muthoot["active"] is True
     print("PASS: durable institution directory and CEO-only maintenance")
 finally:
     database.rollback()

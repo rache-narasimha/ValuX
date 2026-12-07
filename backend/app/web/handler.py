@@ -34,6 +34,7 @@ from ..exports import generate_table_export
 from ..progress import generate_progress_report
 from ..valuation.media import require_online_media
 from ..progress.generator import generate_progress_template
+from ..reports import email_delivery as report_email_delivery
 from ..reports import routes as report_routes
 from ..reports import service as report_service
 from ..reports.workbook_uploads import extract_uploaded_estimation_summary, inspect_uploaded_workbook, validate_uploaded_workbook
@@ -130,6 +131,40 @@ def practice_report_accessible(name, user_id):
     if name.startswith(("estimation-upload-", "kvb-valuation-upload-", "karnataka-valuation-upload-")):
         return False
     return not name.startswith("practice-report-") or name.startswith(f"practice-report-{user_id}-")
+
+
+def _require_complete_and_email_preflight(task_code, payload, session, *, practice_error: str):
+    complete_and_email = bool(payload.get("completeAndEmail"))
+    work_note = str(payload.get("workNote") or "")
+    if not complete_and_email:
+        return False, ""
+    if not task_code:
+        raise ValueError(practice_error)
+    return True, workflow_service.validate_completion_ready(task_code, work_note, session)
+
+
+def _complete_and_email_report(task_code, session, work_note: str, registered_artifact, attachment_filename: str, attachment_bytes: bytes):
+    completed_task = workflow_service.complete(
+        task_code,
+        {"note": work_note, "version": registered_artifact["task"]["version"]},
+        session,
+    )
+    email_result = report_email_delivery.send_completed_report_email(
+        task=completed_task,
+        work_note=work_note,
+        attachment_filename=attachment_filename,
+        attachment_bytes=attachment_bytes,
+        actor=session,
+    )
+    return {
+        "ok": True,
+        "download": registered_artifact["download"],
+        "filename": attachment_filename,
+        "registered": True,
+        "completed": True,
+        "task": completed_task,
+        **email_result,
+    }
 
 
 def estimation_summary(state, extracted=None):
@@ -530,6 +565,15 @@ class Handler:
             OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             is_agricultural = request_path in agricultural_paths
             is_preview = request_path.endswith("/preview")
+            complete_and_email = False
+            work_note = ""
+            if not is_preview:
+                complete_and_email, work_note = _require_complete_and_email_preflight(
+                    task_code,
+                    payload,
+                    session,
+                    practice_error="Open an assigned valuation task to complete and email its report.",
+                )
             expected_report_key = "valuation-agricultural" if is_agricultural else "valuation-general"
             revaluation = False
             if task_code:
@@ -538,7 +582,7 @@ class Handler:
                 revaluation = report_task["report_group"] == "revaluation"
                 if not is_preview:
                     report_service.require_current_preview(task_code, session, payload.get("preview_id", ""))
-                if not is_agricultural:
+                if not is_agricultural and not complete_and_email:
                     cached = report_service.cached_general_report(task_code, session, payload, preview=is_preview, pdf=payload.get("format") == "pdf")
                     if cached:
                         self.send_json(cached)
@@ -581,6 +625,13 @@ class Handler:
                     preview_token=preview_id, preview_input=preview_input,
                 )
             if requested_format == "pdf":
+                docx_artifact = None
+                if complete_and_email:
+                    docx_artifact = report_service.register_artifact(
+                        task_code, session, content=docx_path.read_bytes(),
+                        filename=report_service.valuation_download_filename(task_code, session, ".docx"),
+                        artifact_type="valuation_docx", source="generated", payload=payload,
+                    )
                 pdf_name = f"{base_name}.pdf"
                 pdf_path = OUTPUT_DIR / pdf_name
                 if pdf_path.exists():
@@ -591,32 +642,40 @@ class Handler:
                     convert_document_to_pdf(docx_path, pdf_path, timeout=60)
                 if not pdf_path.exists():
                     raise RuntimeError("PDF conversion did not produce an output file")
+                pdf_bytes = pdf_path.read_bytes()
                 artifact = None
                 if task_code:
                     artifact = report_service.register_artifact(
-                        task_code, session, content=pdf_path.read_bytes(), filename=pdf_name if is_preview and is_agricultural else report_service.valuation_download_filename(task_code, session, ".pdf"),
+                        task_code, session, content=pdf_bytes, filename=pdf_name if is_preview and is_agricultural else report_service.valuation_download_filename(task_code, session, ".pdf"),
                         artifact_type="preview_pdf", source="generated", payload=payload, current=False,
                         preview_token=preview_id if is_preview else "", preview_input=preview_input,
                     )
                 if is_preview:
                     self.send_json({"ok": True, "preview": artifact["download"] if artifact else f"/previews/{pdf_name}?v={time.time_ns()}", "preview_id": preview_id})
+                elif complete_and_email:
+                    email_filename = artifact["filename"] if artifact else report_service.valuation_download_filename(task_code, session, ".pdf")
+                    self.send_json(_complete_and_email_report(task_code, session, work_note, docx_artifact, email_filename, pdf_bytes))
                 else:
                     download = f'{artifact["download"]}?download=1' if artifact else f"/downloads/{pdf_name}"
                     self.send_json({"ok": True, "download": download, "filename": artifact["filename"] if artifact else pdf_name, "registered": False})
             else:
                 artifact = None
+                docx_bytes = docx_path.read_bytes()
                 if task_code:
                     artifact = report_service.register_artifact(
-                        task_code, session, content=docx_path.read_bytes(), filename=report_service.valuation_download_filename(task_code, session, ".docx"),
+                        task_code, session, content=docx_bytes, filename=report_service.valuation_download_filename(task_code, session, ".docx"),
                         artifact_type="valuation_docx", source="generated", payload=payload,
                     )
-                self.send_json({
-                    "ok": True,
-                    "download": artifact["download"] if artifact else f"/downloads/{docx_name}",
-                    "filename": artifact["filename"] if artifact else docx_name,
-                    "registered": bool(artifact),
-                    "task": artifact.get("task") if artifact else None,
-                })
+                if complete_and_email:
+                    self.send_json(_complete_and_email_report(task_code, session, work_note, artifact, artifact["filename"], docx_bytes))
+                else:
+                    self.send_json({
+                        "ok": True,
+                        "download": artifact["download"] if artifact else f"/downloads/{docx_name}",
+                        "filename": artifact["filename"] if artifact else docx_name,
+                        "registered": bool(artifact),
+                        "task": artifact.get("task") if artifact else None,
+                    })
         except (AuthError, report_service.ReportDataError, workflow_service.WorkflowError) as exc:
             self.send_json({"ok": False, "error": str(exc), "code": exc.code}, exc.status)
         except (ValueError, json.JSONDecodeError) as exc:
@@ -651,9 +710,21 @@ class Handler:
                 raise ValueError("The estimation form state is missing.")
             is_preview = request_path.endswith("/preview")
             mode = "offline" if payload.get("mode") == "offline" else "completed"
+            requested_format = "pdf" if payload.get("format") == "pdf" else "xlsx"
             preview_id = str(payload.get("preview_id") or "")
             preview_input = None
             totals_only = request_path.endswith("/totals")
+            complete_and_email = False
+            work_note = ""
+            if not is_preview and not totals_only:
+                if bool(payload.get("completeAndEmail")) and mode != "completed":
+                    raise ValueError("Generate and send email is available only in Fill online mode.")
+                complete_and_email, work_note = _require_complete_and_email_preflight(
+                    task_code,
+                    payload,
+                    session,
+                    practice_error="Open an assigned estimation task to complete and email its report.",
+                )
             if task_code and mode == "completed":
                 state, preview_input = report_service.online_estimation_draft(
                     task_code, session, None if is_preview else preview_id,
@@ -691,6 +762,7 @@ class Handler:
                 workflow_service.record_template_download(task_code, session)
             report_url = ""
             registered = False
+            artifact = None
             if mode == "completed":
                 try:
                     verify_generated_estimation(generated, SOFFICE)
@@ -709,17 +781,28 @@ class Handler:
                     stored_path = OUTPUT_DIR / f"estimation-report-{generation_id}.xlsx"
                     stored_path.write_bytes(generated.content)
                     report_url = f"/downloads/{stored_path.name}"
+            delivery_name = generated.file_name
+            delivery_bytes = generated.content
+            if mode == "completed" and requested_format == "pdf":
+                pdf_name = f"{Path(generated.file_name).stem}.pdf"
+                with TemporaryDirectory(prefix="valux-estimation-pdf-") as temporary:
+                    xlsx_path = generated.save(Path(temporary) / pdf_name.replace(".pdf", ".xlsx"))
+                    delivery_bytes = convert_document_bytes_to_pdf(xlsx_path, timeout=90)
+                delivery_name = pdf_name
+            if complete_and_email:
+                self.send_json(_complete_and_email_report(task_code, session, work_note, artifact, delivery_name, delivery_bytes))
+                return
             self.send_file(
-                Path(generated.file_name),
-                data=generated.content,
+                Path(delivery_name),
+                data=delivery_bytes,
                 headers=[
-                    ("Content-Disposition", f'attachment; filename="{generated.file_name}"'),
+                    ("Content-Disposition", f'attachment; filename="{delivery_name}"'),
                     ("X-Estimation-Sheets", quote("|".join(generated.sheet_names), safe="")),
                     ("X-Report-Url", report_url),
                     ("X-Task-Registered", "true" if registered else "false"),
                 ],
             )
-        except (AuthError, report_service.ReportDataError) as exc:
+        except (AuthError, report_service.ReportDataError, workflow_service.WorkflowError) as exc:
             self.send_json({"ok": False, "error": str(exc), "code": exc.code}, exc.status)
         except (ValueError, json.JSONDecodeError) as exc:
             self.send_json({"ok": False, "error": str(exc)}, 400)
@@ -1014,6 +1097,16 @@ class Handler:
                 payload = report_service.hydrate_media(task_code, payload, session)
             OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             is_preview = request_path.endswith("/preview")
+            requested_format = "pdf" if (is_preview or payload.get("format") == "pdf") else "docx"
+            complete_and_email = False
+            work_note = ""
+            if not is_preview:
+                complete_and_email, work_note = _require_complete_and_email_preflight(
+                    task_code,
+                    payload,
+                    session,
+                    practice_error="Open an assigned progress or completion task to complete and email its report.",
+                )
             generation_id = str(time.time_ns())
             preview_id = generation_id if is_preview else str(payload.get("preview_id") or "")
             preview_input = report_service.preview_input_fingerprint(task_code, session) if task_code and is_preview else None
@@ -1038,21 +1131,50 @@ class Handler:
                     )
                 self.send_json({"ok": True, "preview": artifact["download"] if artifact else f"/previews/{pdf_path.name}?v={generation_id}", "preview_id": preview_id, "reportType": generated.report_type})
                 return
-            artifact = None
+            docx_artifact = None
             if task_code:
-                artifact = report_service.register_artifact(
+                docx_artifact = report_service.register_artifact(
                     task_code, session, content=generated.content, filename=generated.file_name,
                     artifact_type="completion_docx" if generated.report_type == "completion" else "progress_docx",
                     source="generated", payload=payload, summary=generated.summary,
                 )
+            if requested_format == "pdf":
+                pdf_path = docx_path.with_suffix(".pdf")
+                convert_document_to_pdf(docx_path, pdf_path, timeout=90)
+                if not pdf_path.exists():
+                    raise RuntimeError("Progress report PDF conversion did not produce a PDF.")
+                pdf_bytes = pdf_path.read_bytes()
+                pdf_filename = f"{Path(generated.file_name).stem}.pdf"
+                pdf_artifact = None
+                if task_code:
+                    pdf_artifact = report_service.register_artifact(
+                        task_code, session, content=pdf_bytes, filename=pdf_filename,
+                        artifact_type="preview_pdf", source="generated", payload=payload, current=False,
+                    )
+                if complete_and_email:
+                    self.send_json(_complete_and_email_report(task_code, session, work_note, docx_artifact, pdf_filename, pdf_bytes))
+                    return
+                self.send_json({
+                    "ok": True,
+                    "download": f'{pdf_artifact["download"]}?download=1' if pdf_artifact else f"/downloads/{pdf_path.name}",
+                    "filename": pdf_filename,
+                    "reportType": generated.report_type,
+                    "summary": generated.summary,
+                    "registered": bool(docx_artifact),
+                    "task": docx_artifact.get("task") if docx_artifact else None,
+                })
+                return
+            if complete_and_email:
+                self.send_json(_complete_and_email_report(task_code, session, work_note, docx_artifact, generated.file_name, generated.content))
+                return
             self.send_json({
                 "ok": True,
-                "download": artifact["download"] if artifact else f"/downloads/{docx_path.name}",
+                "download": docx_artifact["download"] if docx_artifact else f"/downloads/{docx_path.name}",
                 "filename": generated.file_name,
                 "reportType": generated.report_type,
                 "summary": generated.summary,
-                "registered": bool(artifact),
-                "task": artifact.get("task") if artifact else None,
+                "registered": bool(docx_artifact),
+                "task": docx_artifact.get("task") if docx_artifact else None,
             })
         except (AuthError, report_service.ReportDataError, workflow_service.WorkflowError) as exc:
             self.send_json({"ok": False, "error": str(exc), "code": exc.code}, exc.status)

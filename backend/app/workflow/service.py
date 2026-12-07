@@ -1184,6 +1184,21 @@ def mark_report_removed(task_code: str, payload: dict[str, Any], session: dict[s
     return _mutate(task_code, payload, session, action)
 
 
+def validate_completion_ready(task_code: str, work_note: str, session: dict[str, Any]) -> str:
+    """Validate actor authorization, In Progress state, and required work note before complete-and-email."""
+    actor = _actor(session)
+    note = _text(work_note)
+    if not note:
+        raise WorkflowError("Add a completion work note before completing and emailing the report.", 400, "work_note_required")
+    with connection() as database:
+        row = _task_row(database, task_code)
+        if not _can_change(actor, row):
+            raise WorkflowError("You do not have permission to complete this task.", 403, "forbidden")
+        if row["status"] != "In Progress":
+            raise WorkflowError(f"A {row['status'].lower()} task cannot be marked Completed.", 409, "invalid_transition")
+    return note
+
+
 def complete(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
     media_storage_keys: list[tuple[str, str]] = []
 

@@ -1577,8 +1577,8 @@
     return [...worksheetComponents, ...customComponents, ...commonWorks, ...customCommon];
   }
 
-  async function downloadWorkbook(mode) {
-    if (EstimationProcessing.isBusy()) return;
+  async function validateCompletedWorkbookRequest(mode) {
+    if (EstimationProcessing.isBusy()) return false;
     const selectedMode = await synchroniseWorkMode();
     const requiredWorkMode = mode === "completed" ? "online" : "offline";
     if (selectedMode !== requiredWorkMode) {
@@ -1586,60 +1586,138 @@
       window.alert(requiredWorkMode === "offline"
         ? `Choose Complete offline and upload before downloading the workbook template. Current selection: ${selected}.`
         : `Choose Fill online before generating a completed report. Current selection: ${selected}.`);
-      return;
+      return false;
     }
     const issues = workbookIssues();
     if (issues.length) {
       window.alert(`Complete these items before preparing a workbook:\n\n${issues.map((issue) => `• ${issue}`).join("\n")}`);
-      return;
+      return false;
     }
     if (mode === "completed" && !ReportData.preview()?.totalsReviewed) {
       window.alert("Preview the current workbook before generating the completed Excel report.");
-      return;
+      return false;
+    }
+    return true;
+  }
+
+  let pendingCompletedGenerateOptions = null;
+
+  async function runCompletedGenerateAction(options = {}) {
+    if (!(await validateCompletedWorkbookRequest("completed"))) return null;
+    pendingCompletedGenerateOptions = options;
+    return downloadWorkbook("completed");
+  }
+
+  async function downloadWorkbook(mode) {
+    if (EstimationProcessing.isBusy()) return null;
+    const actionOptions = mode === "completed" && pendingCompletedGenerateOptions ? pendingCompletedGenerateOptions : {};
+    pendingCompletedGenerateOptions = null;
+    const format = mode === "completed" ? (actionOptions.format || "xlsx") : "xlsx";
+    const completeAndEmail = mode === "completed" && Boolean(actionOptions.completeAndEmail);
+    const workNote = actionOptions.workNote || "";
+    const selectedMode = await synchroniseWorkMode();
+    const requiredWorkMode = mode === "completed" ? "online" : "offline";
+    if (selectedMode !== requiredWorkMode) {
+      const selected = selectedMode === "online" ? "Fill online" : selectedMode === "offline" ? "Complete offline and upload" : "no preparation method";
+      window.alert(requiredWorkMode === "offline"
+        ? `Choose Complete offline and upload before downloading the workbook template. Current selection: ${selected}.`
+        : `Choose Fill online before generating a completed report. Current selection: ${selected}.`);
+      return null;
+    }
+    const issues = workbookIssues();
+    if (issues.length) {
+      window.alert(`Complete these items before preparing a workbook:\n\n${issues.map((issue) => `• ${issue}`).join("\n")}`);
+      return null;
+    }
+    if (mode === "completed" && !ReportData.preview()?.totalsReviewed) {
+      window.alert("Preview the current workbook before generating the completed Excel report.");
+      return null;
     }
     const buttons = [$("generate-xlsx"), $("download-offline"), $("generate-from-review"), $("download-offline-from-review")].filter(Boolean);
     buttons.forEach((button) => { button.disabled = true; });
-    $("status").textContent = mode === "offline" ? "Preparing offline workbook…" : "Generating Excel…";
+    $("status").textContent = mode === "offline"
+      ? "Preparing offline workbook…"
+      : completeAndEmail
+        ? `Generating ${format.toUpperCase()} & sending email…`
+        : `Generating ${format.toUpperCase()}…`;
+    let completionResult = null;
     try {
-      await EstimationProcessing.run(mode === "offline" ? "Preparing workbook template" : "Generating Excel report", "Saving the current report details…", async (stage) => {
-        await persistDraftNow();
-        stage(mode === "offline" ? "Building the configured workbook template…" : "Building the completed Excel report…");
-        const response = await fetch("/api/estimation/workbook", {
-          method: "POST",
-          headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify(ReportData.requestPayload({ state, mode, preview_id: ReportData.preview()?.id })),
-        });
-        if (!response.ok) {
-          const message = await response.json().catch(() => ({}));
-          if (message.code === "preview_required" || message.code === "estimation_workbook_mismatch") ReportData.setPreview(null);
-          throw new Error(message.error || "Workbook preparation failed.");
-        }
-        const fileName = (response.headers.get("content-disposition")?.match(/filename="?([^";]+)"?/i)?.[1]) || "Estimation_Report.xlsx";
-        const reportUrl = response.headers.get("x-report-url") || "";
-        const registered = response.headers.get("x-task-registered") === "true";
-        const blob = await response.blob();
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(blob);
-        link.download = fileName;
-        document.body.append(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(link.href);
-        const generatedAt = new Date().toISOString();
-        if (mode === "offline") state.details.offlineWorkbook = { fileName, generatedAt, configurationSignature: configurationSignature() };
-        else {
-          if (registered && ReportData.taskCode) await TaskStore.refresh(ReportData.taskCode);
-          state.details.finalReport = { source: "Generated Excel", fileName, generatedAt, url: reportUrl };
-          generatedChangeAcknowledged = false;
-          window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format: "xlsx", download: reportUrl, filename: fileName, source: "Generated Excel", registered } }));
-        }
-        scheduleSave({ reportDirty: false });
-        $("status").textContent = mode === "offline" ? "Offline workbook downloaded" : "Completed Excel downloaded";
-        renderAll({ sectionKey: mode === "offline" ? "offline" : "review" });
-      });
+      await EstimationProcessing.run(
+        mode === "offline"
+          ? "Preparing workbook template"
+          : completeAndEmail
+            ? `Generating ${format.toUpperCase()} & emailing team`
+            : `Generating ${format.toUpperCase()} report`,
+        "Saving the current report details…",
+        async (stage) => {
+          await persistDraftNow();
+          stage(
+            mode === "offline"
+              ? "Building the configured workbook template…"
+              : format === "pdf"
+                ? "Building the Excel report and converting it to PDF…"
+                : "Building the completed Excel report…",
+          );
+          const bodyPayload = { state, mode, preview_id: ReportData.preview()?.id };
+          if (mode === "completed") {
+            bodyPayload.format = format;
+            if (completeAndEmail) {
+              bodyPayload.completeAndEmail = true;
+              bodyPayload.workNote = workNote;
+            }
+          }
+          const response = await fetch("/api/estimation/workbook", {
+            method: "POST",
+            headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(ReportData.requestPayload(bodyPayload)),
+          });
+          if (!response.ok) {
+            const message = await response.json().catch(() => ({}));
+            if (message.code === "preview_required" || message.code === "estimation_workbook_mismatch") ReportData.setPreview(null);
+            throw new Error(message.error || "Workbook preparation failed.");
+          }
+          const generatedAt = new Date().toISOString();
+          if (completeAndEmail) {
+            const data = await response.json();
+            if (data.task) TaskStore.acceptServerTask(data.task);
+            else if (ReportData.taskCode) await TaskStore.refresh(ReportData.taskCode);
+            state.details.finalReport = { source: "Generated Excel", fileName: data.filename, generatedAt, url: data.download };
+            generatedChangeAcknowledged = false;
+            window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format: "xlsx", download: data.download, filename: data.filename, source: "Generated Excel", registered: data.registered === true, task: data.task || null } }));
+            completionResult = data;
+            scheduleSave({ reportDirty: false });
+            $("status").textContent = "Generated & Completed";
+            renderAll({ sectionKey: "review" });
+            return;
+          }
+          const fileName = (response.headers.get("content-disposition")?.match(/filename="?([^";]+)"?/i)?.[1]) || `Estimation_Report.${format}`;
+          const reportUrl = response.headers.get("x-report-url") || "";
+          const registered = response.headers.get("x-task-registered") === "true";
+          const blob = await response.blob();
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(blob);
+          link.download = fileName;
+          document.body.append(link);
+          link.click();
+          link.remove();
+          URL.revokeObjectURL(link.href);
+          if (mode === "offline") state.details.offlineWorkbook = { fileName, generatedAt, configurationSignature: configurationSignature() };
+          else {
+            if (registered && ReportData.taskCode) await TaskStore.refresh(ReportData.taskCode);
+            state.details.finalReport = { source: "Generated Excel", fileName, generatedAt, url: reportUrl };
+            generatedChangeAcknowledged = false;
+            window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format, download: reportUrl, filename: fileName, source: "Generated Excel", registered } }));
+          }
+          scheduleSave({ reportDirty: false });
+          $("status").textContent = mode === "offline" ? "Offline workbook downloaded" : `Completed ${format.toUpperCase()} downloaded`;
+          renderAll({ sectionKey: mode === "offline" ? "offline" : "review" });
+        },
+      );
+      return completionResult;
     } catch (error) {
       window.alert(workbookErrorMessage(error));
       $("status").textContent = "Workbook preparation failed";
+      return null;
     } finally {
       updateOutputControls();
       if ($("generate-from-review")) $("generate-from-review").disabled = !ReportData.preview()?.totalsReviewed;
@@ -2140,7 +2218,20 @@
     document.querySelectorAll("[data-abstract-component-final]").forEach((input) => input.addEventListener("change", () => updateAbstractComponentTotal(input)));
     $("component-type")?.addEventListener("change", (event) => { const wrap = $("custom-roof-wrap"); if (wrap) wrap.hidden = componentDefinition(event.target.value)?.roofType !== "custom"; });
     $("add-component")?.addEventListener("click", () => { if (confirmReportInvalidation()) addComponent(); });
-    $("generate-from-review")?.addEventListener("click", () => downloadWorkbook("completed"));
+    if ($("generate-from-review")) {
+      ValuxGenerateMenu.attach($("generate-from-review"), {
+        originalFormat: "xlsx",
+        originalLabel: "Download Excel (.xlsx)",
+        pdfLabel: "Download PDF",
+        emailOriginalLabel: "Generate Excel & Send Email",
+        emailPdfLabel: "Generate PDF & Send Email",
+        direction: "down",
+        taskCode: () => ReportData.taskCode || "",
+        canCompleteAndEmail: () => ValuxGenerateMenu.canCompleteTask(currentTask()),
+        validateBeforePrompt: () => validateCompletedWorkbookRequest("completed"),
+        onSelect: (opts) => runCompletedGenerateAction(opts),
+      });
+    }
     $("download-offline-from-review")?.addEventListener("click", () => downloadWorkbook("offline"));
     document.querySelectorAll("[data-building-base], [data-building-upper]").forEach((input) => input.addEventListener("input", () => {
       const componentId = input.dataset.buildingBase || input.dataset.buildingUpper;
@@ -2209,7 +2300,18 @@
   $("previous").addEventListener("click", () => showSection(state.current - 1, { scroll: true }));
   $("next").addEventListener("click", () => showSection(state.current + 1, { scroll: true }));
   $("review-report").addEventListener("click", showReview);
-  $("generate-xlsx").addEventListener("click", () => downloadWorkbook("completed"));
+  ValuxGenerateMenu.attach($("generate-xlsx"), {
+    originalFormat: "xlsx",
+    originalLabel: "Download Excel (.xlsx)",
+    pdfLabel: "Download PDF",
+    emailOriginalLabel: "Generate Excel & Send Email",
+    emailPdfLabel: "Generate PDF & Send Email",
+    direction: "up",
+    taskCode: () => ReportData.taskCode || "",
+    canCompleteAndEmail: () => ValuxGenerateMenu.canCompleteTask(currentTask()),
+    validateBeforePrompt: () => validateCompletedWorkbookRequest("completed"),
+    onSelect: (opts) => runCompletedGenerateAction(opts),
+  });
   $("download-offline").addEventListener("click", () => downloadWorkbook("offline"));
   $("discard-draft").addEventListener("click", () => discardDraft().catch((error) => { $("status").textContent = error.message || "Draft could not be discarded"; }));
   $("close-review").addEventListener("click", () => { $("review-modal").hidden = true; });

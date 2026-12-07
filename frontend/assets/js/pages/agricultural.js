@@ -348,7 +348,6 @@ function markDirty() {
   state.previewId = null;
   ReportData.setPreview(null);
   byId("generate-docx").disabled = true;
-  byId("generate-pdf").disabled = true;
   window.dispatchEvent(new CustomEvent("sln:report-dirty"));
 }
 function reportPayload(format = "pdf") {
@@ -368,7 +367,6 @@ function setProcessing(active, titleText = "", stage = "") {
   byId("processing-stage").textContent = stage || "Please wait…";
   byId("preview-report").disabled = active;
   byId("generate-docx").disabled = active || !state.previewReady;
-  byId("generate-pdf").disabled = active || !state.previewReady;
   byId("agricultural-form").setAttribute("aria-busy", String(active));
 }
 
@@ -422,7 +420,7 @@ function applyPreparationMode() {
       if (!control.dataset.preparationMethod) control.disabled = !visible || control.dataset.practiceSubmitted === "true" || control.dataset.assignmentLocked === "true";
     });
   });
-  ["preview-report", "generate-docx", "generate-pdf"].forEach((id) => byId(id).toggleAttribute("hidden", !online));
+  ["preview-report", "generate-docx"].forEach((id) => byId(id).toggleAttribute("hidden", !online));
   if (state.sections[state.current]?.hidden) show(state.sectionPlan.findIndex((section) => section.id === "preparation"));
   else updateNavigation();
   exampleAssistance?.refresh();
@@ -689,7 +687,6 @@ async function init() {
     state.previewId = restoredPreview.id;
     state.previewReady = true;
     byId("generate-docx").disabled = false;
-    byId("generate-pdf").disabled = false;
     byId("status").textContent = "Latest preview restored";
   }
 }
@@ -746,51 +743,81 @@ byId("preview-modal").onclick = (event) => {
   if (event.target === byId("preview-modal"))
     byId("preview-modal").hidden = true;
 };
-byId("agricultural-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
+function validateAgriculturalBeforeGenerate() {
   if (!state.previewReady) {
     alert("Please preview the latest report before downloading.");
-    return;
+    return false;
   }
-  if (state.processing || !validateRequiredFields(byId("agricultural-form"))) return;
+  return !state.processing && validateRequiredFields(byId("agricultural-form"));
+}
+
+async function generateAgriculturalReport({ format = "docx", completeAndEmail = false, workNote = "" } = {}) {
+  state.format = format;
+  if (!validateAgriculturalBeforeGenerate()) return null;
   const status = byId("status");
-  status.textContent = `Generating ${state.format.toUpperCase()}…`;
+  status.textContent = completeAndEmail
+    ? `Generating ${format.toUpperCase()} & sending email…`
+    : `Generating ${format.toUpperCase()}…`;
   setProcessing(
     true,
-    `Generating ${state.format.toUpperCase()} report`,
-    state.format === "pdf"
+    completeAndEmail ? `Generating ${format.toUpperCase()} & emailing team` : `Generating ${format.toUpperCase()} report`,
+    format === "pdf"
       ? "Creating the Word report and converting it to PDF…"
       : "Creating the editable Word report…",
   );
   try {
     await persistDraftNow();
+    const bodyPayload = reportPayload(format);
+    if (completeAndEmail) {
+      bodyPayload.completeAndEmail = true;
+      bodyPayload.workNote = workNote;
+    }
     const response = await fetch("/api/agricultural/generate", {
       method: "POST",
       headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(ReportData.requestPayload(reportPayload(state.format))),
+      body: JSON.stringify(ReportData.requestPayload(bodyPayload)),
     }).then(async (result) => {
       const data = await result.json();
       if (!result.ok) throw new Error(data.error || "Generation failed");
       return data;
     });
-    status.textContent = "Generated";
+    status.textContent = completeAndEmail ? "Generated & Completed" : "Generated";
     state.generatedChangeAcknowledged = false;
     window.dispatchEvent(new CustomEvent("sln:report-generated", {
       detail: {
-        format: state.format,
+        format,
         download: response.download,
-        filename: response.filename || response.download.split("/").pop(),
+        filename: response.filename || (response.download || "").split("/").pop(),
         registered: response.registered === true,
         task: response.task || null,
       },
     }));
-    location.href = response.download;
+    if (!completeAndEmail) location.href = response.download;
+    return response;
   } catch (error) {
     status.textContent = "Generation failed";
     alert(reportErrorMessage(error, "The report could not be generated. Check your connection and try again."));
+    return null;
   } finally {
     setProcessing(false);
   }
+}
+
+ValuxGenerateMenu.attach(byId("generate-docx"), {
+  originalFormat: "docx",
+  originalLabel: "Download DOCX",
+  pdfLabel: "Download PDF",
+  emailOriginalLabel: "Generate DOCX & Send Email",
+  emailPdfLabel: "Generate PDF & Send Email",
+  direction: "up",
+  taskCode: () => ReportData.taskCode || "",
+  canCompleteAndEmail: () => ValuxGenerateMenu.canCompleteTask(currentTask()),
+  validateBeforePrompt: () => validateAgriculturalBeforeGenerate(),
+  onSelect: (opts) => generateAgriculturalReport(opts),
+});
+
+byId("agricultural-form").addEventListener("submit", (event) => {
+  event.preventDefault();
 });
 
 init().catch((error) => {

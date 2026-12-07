@@ -143,7 +143,16 @@ assert.match(reportContextCss, /\.report-direct-actions button\s*\{[^}]*flex:\s*
 for (const pageName of ["general.html", "agricultural.html", "estimation.html", "progress-completion.html"]) {
   const page = fs.readFileSync(path.join(root, "frontend", "pages", pageName), "utf8");
   assert.match(page, /src="\/assets\/js\/core\/report-data\.js"/, `${pageName} must load durable task-report data support`);
+  assert.match(page, /src="\/assets\/js\/components\/generate-menu\.js"/, `${pageName} must load the shared Generate dropdown menu`);
 }
+for (const pageName of ["general.html", "agricultural.html"]) {
+  const page = fs.readFileSync(path.join(root, "frontend", "pages", pageName), "utf8");
+  assert.doesNotMatch(page, /id="generate-pdf"/, `${pageName} must place PDF download inside the Generate dropdown menu`);
+}
+const generateMenuSource = fs.readFileSync(path.join(root, "frontend", "assets", "js", "components", "generate-menu.js"), "utf8");
+assert.match(generateMenuSource, /canCompleteTask/, "Generate dropdown must enforce task completion eligibility");
+assert.match(generateMenuSource, /promptWorkNote/, "Generate & Send Email must prompt for a completion work note");
+assert.match(generateMenuSource, /showCompletionNotice/, "Generate & Send Email must confirm generation, completion, and email delivery");
 
 const tasksPage = fs.readFileSync(path.join(root, "frontend", "pages", "tasks.html"), "utf8");
 assert.match(tasksPage, /id="export-tasks"/, "Assignment lists must expose the filtered Excel export");

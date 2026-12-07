@@ -27,6 +27,7 @@ DEFAULTS = (
     ("PUB", "Priyadarshini Urban Co-operative Bank Ltd., Adoni", "Bank", "#6b4f2a"),
     ("AMF", "Adoni Mutual Funds", "Bank", "#476b58"),
     ("HDBFS", "HDB Financial Services Limited", "NBFC", "#ed1c24"),
+    ("MUTHOOT", "Muthoot Finance Limited", "NBFC", "#b91c1c"),
     ("TYGER", "Tyger Capital", "NBFC", "#e57a18"),
     ("UGRO", "UGRO Capital Limited", "NBFC", "#652d90"),
 )

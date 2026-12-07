@@ -99,7 +99,7 @@ def page_context_script(session: dict, raw_path: str, *, load_valuation_draft: b
                 linked_task["linkedEstimationSnapshotId"] = task.get("linkedEstimationSnapshotId", "")
             context["linkedTask"] = linked_task
     if task and task.get("referenceEstimationId") and task.get("referenceEstimationSnapshotId"):
-        from ..reports import service as report_service, valuation_reference
+        from ..reports import valuation_reference
 
         try:
             context["referenceEstimate"] = valuation_reference.estimation_reference(
