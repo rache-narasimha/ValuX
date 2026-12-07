@@ -770,7 +770,8 @@ function applyRules() {
       button.textContent = isOpenSite(category) ? "Fill blank items as N/A" : "Fill blank items as Included";
     }
   }
-  ["preview-report", "generate-docx"].forEach((id) => byId(id).toggleAttribute("hidden", !online));
+  byId("preview-report").toggleAttribute("hidden", !online);
+  byId("generate-docx").toggleAttribute("hidden", !online || Boolean(window.WorkflowAccess?.isReadOnly?.()));
   const showSale = byId("sale_agreement.used")?.checked === true;
   document
     .querySelector('[data-field="sale_agreement.details"]')
@@ -1056,7 +1057,7 @@ byId("preview-report").onclick = async () => {
     const response = await fetch("/api/preview", {
       signal: cancel.signal,
       method: "POST",
-      headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }),
+      headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }, { preview: true }),
       body: JSON.stringify(ReportData.requestPayload(reportPayload())),
     }).then(async (r) => {
       const data = await r.json();

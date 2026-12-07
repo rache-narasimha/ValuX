@@ -61,6 +61,7 @@ def provision_user(
     *,
     email: str | None = None,
     email_sent: bool = False,
+    read_only: bool = False,
 ) -> dict[str, Any]:
     user_id = user_id.strip().lower()
     display_name = display_name.strip()
@@ -70,6 +71,8 @@ def provision_user(
         raise AuthError("Display name is required.")
     if role not in {"father", "employee"}:
         raise AuthError("Role must be father or employee.")
+    if read_only and role != "father":
+        raise AuthError("Read-only monitor accounts must use the CEO role ('father').")
     invited_email = _normalize_optional_email(email)
     invited_sent_at = now() if (invited_email and email_sent) else None
     password_hash = security.hash_password(temporary_password)
@@ -78,10 +81,10 @@ def provision_user(
             user = database.execute(
                 """
                 INSERT INTO auth.users (
-                    id, user_id, display_name, role, status, password_hash,
+                    id, user_id, display_name, role, read_only, status, password_hash,
                     must_change_password, activation_expires_at,
                     invited_email, invited_email_sent_at
-                ) VALUES (%s, %s, %s, %s, 'provisioned', %s, TRUE, %s, %s, %s)
+                ) VALUES (%s, %s, %s, %s, %s, 'provisioned', %s, TRUE, %s, %s, %s)
                 RETURNING *
                 """,
                 (
@@ -89,6 +92,7 @@ def provision_user(
                     user_id,
                     display_name,
                     role,
+                    bool(read_only),
                     password_hash,
                     now() + timedelta(days=ACTIVATION_DAYS),
                     invited_email,
@@ -224,7 +228,7 @@ def session_for_token(raw_token: str | None, refresh: bool = True):
         return None
     token = security.token_hash(raw_token)
     columns = """
-        s.*, u.user_id AS login_id, u.display_name, u.role, u.status,
+        s.*, u.user_id AS login_id, u.display_name, u.role, u.read_only, u.status,
         u.email, u.email_verified_at, u.profile_photo_updated_at,
         u.profile_photo IS NOT NULL AS has_profile_photo
     """

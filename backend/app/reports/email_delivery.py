@@ -109,6 +109,7 @@ def resolve_completion_email_recipients(database: Any) -> tuple[list[str], list[
         SELECT role, email
         FROM auth.users
         WHERE status = 'active'
+          AND COALESCE(read_only, FALSE) = FALSE
           AND email_verified_at IS NOT NULL
           AND COALESCE(BTRIM(email), '') <> ''
         ORDER BY user_id ASC

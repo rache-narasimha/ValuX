@@ -77,7 +77,12 @@ def _text(value: Any) -> str:
 
 
 def _actor(session: dict[str, Any]) -> dict[str, Any]:
-    return {"id": session["user_id"], "name": session["display_name"], "role": session["role"]}
+    return {
+        "id": session["user_id"],
+        "name": session["display_name"],
+        "role": session["role"],
+        "read_only": bool(session.get("read_only")),
+    }
 
 
 def _task(database, task_code: str, lock: bool = False):
@@ -90,15 +95,29 @@ def _task(database, task_code: str, lock: bool = False):
     return row
 
 
-def _can_edit(actor: dict[str, Any], task: dict[str, Any]) -> bool:
+def _can_view(actor: dict[str, Any], task: dict[str, Any]) -> bool:
     return actor["role"] == "father" or task.get("assignee_user_id") == actor["id"]
 
 
+def _can_edit(actor: dict[str, Any], task: dict[str, Any]) -> bool:
+    return not actor.get("read_only") and _can_view(actor, task)
+
+
 def _require_editable(actor: dict[str, Any], task: dict[str, Any]) -> None:
+    if actor.get("read_only"):
+        raise ReportDataError("Read-only monitor accounts cannot modify or generate reports.", 403, "forbidden")
     if not _can_edit(actor, task):
         raise ReportDataError("This report is not editable by the current user.", 403, "forbidden")
     if task["status"] not in {"In Progress", "On Hold"}:
         raise ReportDataError("Report data can be changed only while the task is active.", 409, "invalid_transition")
+
+
+def _require_viewable(actor: dict[str, Any], task: dict[str, Any], *, readonly_preview: bool = False) -> None:
+    if readonly_preview and actor.get("read_only"):
+        if not _can_view(actor, task):
+            raise ReportDataError("This report is not accessible to the current user.", 403, "forbidden")
+        return
+    _require_editable(actor, task)
 
 
 def _safe_name(value: Any, fallback: str) -> str:
@@ -340,7 +359,8 @@ def draft_payload(database, row, task_code: str, session: dict[str, Any]) -> dic
         raise ReportDataError("Task not found.", 404, "not_found")
     if row["status"] in {"Completed", "Closed"}:
         return _retained_report_inputs(database, row)
-    _require_editable(_actor(session), row)
+    actor = _actor(session)
+    _require_viewable(actor, row, readonly_preview=True)
     if not row["draft_task_id"]:
         return None
     preview = None
@@ -363,6 +383,7 @@ def draft_payload(database, row, task_code: str, session: dict[str, Any]) -> dic
         "revision": row["revision"],
         "updatedAt": row["draft_updated_at"].isoformat(),
         "preview": preview,
+        "readOnly": bool(actor.get("read_only")) or row["status"] not in {"In Progress", "On Hold"},
     }
 
 
@@ -496,11 +517,17 @@ def cached_general_report(task_code, session, payload, *, preview=False, pdf=Fal
     return result
 
 
-def online_estimation_draft(task_code: str, session: dict[str, Any], preview_token: str | None = None):
+def online_estimation_draft(
+    task_code: str,
+    session: dict[str, Any],
+    preview_token: str | None = None,
+    *,
+    readonly_preview: bool = False,
+):
     """Capture the saved workbook inputs and their approved preview in one read."""
     with connection() as database:
         task = _task(database, task_code)
-        _require_editable(_actor(session), task)
+        _require_viewable(_actor(session), task, readonly_preview=readonly_preview)
         if task["report_key"] != "estimation":
             raise ReportDataError("This assignment is not an estimation.")
         draft = database.execute(
@@ -542,11 +569,17 @@ def require_current_preview(task_code: str, session: dict[str, Any], preview_tok
         raise ReportDataError("The form changed after preview. Preview the latest report before generating the DOCX.", 409, "preview_required")
 
 
-def require_report_key(task_code: str, session: dict[str, Any], expected_report_key: str) -> dict[str, Any]:
+def require_report_key(
+    task_code: str,
+    session: dict[str, Any],
+    expected_report_key: str,
+    *,
+    readonly_preview: bool = False,
+) -> dict[str, Any]:
     actor = _actor(session)
     with connection() as database:
         task = _task(database, task_code)
-        _require_editable(actor, task)
+        _require_viewable(actor, task, readonly_preview=readonly_preview)
     if task["report_key"] != expected_report_key:
         raise ReportDataError("This report page does not match the selected task.", 409, "report_mismatch")
     return task
@@ -769,7 +802,7 @@ def draft_file(task_code: str, file_id: str, session: dict[str, Any]) -> dict[st
         raise ReportDataError("Draft file not found.", 404, "not_found") from error
     with connection() as database:
         task = _task(database, task_code)
-        _require_editable(actor, task)
+        _require_viewable(actor, task, readonly_preview=True)
         row = database.execute(
             """
             SELECT sf.* FROM app.report_draft_files rdf
@@ -784,12 +817,18 @@ def draft_file(task_code: str, file_id: str, session: dict[str, Any]) -> dict[st
     return {**location, "contentType": row["content_type"], "filename": row["original_filename"]}
 
 
-def hydrate_media(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
+def hydrate_media(
+    task_code: str,
+    payload: dict[str, Any],
+    session: dict[str, Any],
+    *,
+    readonly_preview: bool = False,
+) -> dict[str, Any]:
     """Replace task-owned draft-file references with data URLs for generators."""
     actor = _actor(session)
     with connection() as database:
         task = _task(database, task_code)
-        _require_editable(actor, task)
+        _require_viewable(actor, task, readonly_preview=readonly_preview)
 
         def hydrate(value: Any) -> Any:
             if isinstance(value, list):
@@ -818,11 +857,17 @@ def hydrate_media(task_code: str, payload: dict[str, Any], session: dict[str, An
         return hydrate(deepcopy(payload))
 
 
-def validate_linked_assessment(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> None:
+def validate_linked_assessment(
+    task_code: str,
+    payload: dict[str, Any],
+    session: dict[str, Any],
+    *,
+    readonly_preview: bool = False,
+) -> None:
     """Reject an out-of-date online assessment before rendering."""
     with connection() as database:
         task = _task(database, task_code)
-        _require_editable(_actor(session), task)
+        _require_viewable(_actor(session), task, readonly_preview=readonly_preview)
         if task["report_group"] not in {"progress", "completion"} or task["report_group"] != payload.get("requestedReportType"):
             raise ReportDataError("This report page does not match the selected task.", 409, "report_mismatch")
         workflow_service.require_estimation_ready(database, task, payload, verify_components=True)

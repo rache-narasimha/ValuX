@@ -36,8 +36,13 @@ const anotherEmployee = { ...assigned, assignee: "K. Sivaprasad" };
 const unassigned = { ...assigned, assignee: "", status: "Unassigned" };
 const completed = { ...assigned, status: "Completed" };
 const closed = { ...assigned, status: "Closed" };
+const monitor = accessFor({
+  role: "father", readOnly: true, name: "Rache Narasimha", userId: "rachenarasimha",
+  initials: "RN", roleLabel: "Monitor", email: "monitor@valux.test",
+});
 
 assert.equal(executive.visible(assigned), true);
+assert.equal(executive.isReadOnly(), false);
 assert.equal(executive.visible(unassigned), true);
 assert.equal(executive.can("viewFinance", assigned), true);
 assert.equal(executive.can("createTask"), true);
@@ -70,4 +75,24 @@ for (const terminal of [completed, closed, {...completed, assignee: "K. Sivapras
 assert.equal(employee.can("openReport", {...assigned, status: "Cancelled"}), false);
 assert.equal(employee.can("openReport", anotherEmployee), false);
 
-console.log("PASS: CEO and employee workflow permissions remain distinct");
+assert.equal(monitor.isReadOnly(), true);
+assert.equal(monitor.visible(assigned), true);
+assert.equal(monitor.visible(unassigned), true);
+assert.equal(monitor.can("viewTask", assigned), true);
+assert.equal(monitor.can("viewFinance", assigned), true);
+assert.equal(monitor.can("openReport", assigned), true);
+assert.equal(monitor.can("openReport", completed), true);
+assert.equal(monitor.can("openReport", closed), true);
+assert.equal(monitor.can("createTask"), false);
+assert.equal(monitor.can("addNote", assigned), false);
+assert.equal(monitor.can("updatePayment", assigned), false);
+assert.equal(monitor.can("assignUnassigned", unassigned), false);
+assert.equal(monitor.can("transferTask", assigned), false);
+assert.equal(monitor.can("changeWorkflow", assigned), false);
+assert.equal(monitor.can("completeTask", assigned), false);
+assert.equal(monitor.can("closeTask", completed), false);
+assert.equal(monitor.can("cancelTask", assigned), false);
+assert.equal(monitor.can("reopenTask", closed), false);
+assert.equal(monitor.can("downloadFinalReport", closed), false);
+
+console.log("PASS: CEO, Monitor, and employee workflow permissions remain distinct");

@@ -11,7 +11,8 @@ deferred, a separate explicit user request is required before implementation.
 - After authentication, users enter the SLN Property Reports work-management
   application.
 - The persisted backend role values are `father` and `employee`. The current
-  user-facing labels are `CEO` and `Employee`.
+  user-facing labels are `CEO` and `Employee` (plus `Monitor` for read-only CEO
+  accounts).
 - PostgreSQL serves authentication/authorization identity plus durable
   institutions, tasks, activity history, payments, duplicate protection and
   Completion locks. The backend workflow service is authoritative for roles,
@@ -31,16 +32,17 @@ deferred, a separate explicit user request is required before implementation.
 
 ## 2. Role and visibility rules
 
-### Shared father/CEO and employee capabilities
+### Shared CEO and employee capabilities
 
-- Both roles can view all tasks for report types allowed to their account.
-- Both roles can create assignments.
-- Both roles can view per-task payment status and update payment information on
-  tasks that are not Closed or Cancelled.
-- Both roles can add general work notes except to a Cancelled task.
-- Both roles can close a Completed task after its payment is fully settled.
+- Both active roles can view all tasks for report types allowed to their account.
+- Both active roles can create assignments.
+- Both active roles can view per-task payment status and update payment
+  information on tasks that are not Closed or Cancelled.
+- Both active roles can add general work notes except to a Cancelled task.
+- Both active roles can close a Completed task after its payment is fully settled.
 - Both roles see the task-status cards and task-related dashboard information.
-- Both roles can use the practice forms without modifying a live assignment.
+- Active roles can use the practice forms to generate or download sample
+  documents without modifying a live assignment.
 
 ### Employee rules
 
@@ -58,16 +60,38 @@ deferred, a separate explicit user request is required before implementation.
 - Employees cannot cancel tasks, reopen Completed or Closed tasks, or maintain institution
   settings.
 
-### Father/CEO rules
+### CEO rules
 
-- The father/CEO can create an Unassigned task, assign work to himself, or route
+- The CEO can create an Unassigned task, assign work to himself, or route
   it to an employee.
-- The father/CEO can work on any assigned report, transfer active tasks, and
+- The CEO can work on any assigned report, transfer active tasks, and
   manage workflow actions.
-- The father/CEO alone can cancel a task.
-- The father/CEO alone can reopen an eligible Completed or Closed task.
-- The father/CEO sees aggregate institution workload and financial analytics
+- The CEO alone can cancel a task.
+- The CEO alone can reopen an eligible Completed or Closed task.
+- The CEO sees aggregate institution workload and financial analytics
   and can maintain the configured bank/NBFC list.
+
+### Read-only CEO (Monitor) rules
+
+- A `father` account provisioned with `read_only = true` displays the role label
+  `Monitor`.
+- Read-only Monitor accounts retain full CEO read visibility: CEO dashboards,
+  aggregate institution workload and financial analytics, all tasks, task
+  details, payment status, work notes, activity history, active and inactive
+  institutions, active and retained report forms (read-only), and real-time
+  in-app notifications.
+- Read-only Monitor accounts cannot perform work, task, institution, or draft
+  mutations (`403`): they cannot create, assign, transfer, hold, resume,
+  complete, close, cancel, or reopen tasks, add work notes, update payments,
+  save/discard drafts, upload or remove attachments, generate final documents,
+  trigger completion emails, or modify institution settings.
+- All file downloads and Excel exports are restricted (`403`) for Monitor
+  accounts (`GET /downloads/*`, `GET /templates/*`, `/api/exports/workbook`,
+  `/api/progress/template`, non-preview artifact downloads, and `?download=1`).
+  Inline in-browser PDF report previews remain active and perform zero database
+  or object-storage writes.
+- Monitor accounts are excluded from assignee lists and automated
+  completed-report `To`/`CC` email recipients.
 
 Changing login screens, account activation, identity labels, or authentication
 internals must not change any permission in this section.
@@ -84,7 +108,7 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   directly to In Progress.
 - A task that has entered In Progress cannot return to Unassigned.
 - Active report editing requires an assigned task. Employees must be the
-  assignee; the father/CEO may edit assigned work for review or completion.
+  assignee; the CEO may edit assigned work for review or completion.
   Completed and Closed report forms are viewable read-only by users who can
   view the task, using the inputs associated with the retained artifact (the
   final artifact for Closed). They allow section navigation and retained-file
@@ -111,7 +135,7 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Cancellation reasons are Created by Mistake, Wrong Details, and Custom.
   Custom requires a work-note explanation. Cancellation is recorded in
   activity history.
-- Only the father/CEO may reopen a task, with a mandatory work note. Completed
+- Only the CEO may reopen a task, with a mandatory work note. Completed
   tasks have no reopening deadline. Closed tasks can be reopened through the
   fifteenth tenant calendar day after closure. A newly
   generated DOCX is required before completing an ordinary valuation again.
@@ -244,7 +268,7 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   within the viewport and presents one compact task row with explicitly
   labelled Assigned and Completed dates, completion time in tenant time zone,
   and a distinct status.
-- Father/CEO institution charts include every configured bank and NBFC, showing
+- CEO institution charts include every configured bank and NBFC, showing
   zero for institutions with no work in the selected period.
 - The dashboard's Assigned to me toggle defaults to off. When enabled, it
   limits assignment counts, charts, recent activity, drill-downs and exports to
@@ -315,16 +339,16 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   shows assignments with an agreed or estimated fee recorded.
 - Institution drill-down retains report-type and task filters and includes a
   route back to the all-institutions view.
-- Father/CEO financial views show earned, received, and outstanding totals for
+- CEO financial views show earned, received, and outstanding totals for
   all institutions and for an individual selected institution.
 - Employee dashboards contain task and per-task payment information but no
   aggregate business-income analytics.
 - Assignment lists export the complete currently filtered result set to a
   typed Excel workbook. Its filename identifies the assignment or payment
   view and applicable report, institution, period, and status filters.
-  The father/CEO institution directory exports its workload and financial
-  overview as ValuX_Institution_Overview.xlsx. Employees do not receive that
-  aggregate institution export.
+  The CEO institution directory exports its workload and financial
+  overview as ValuX_Institution_Overview.xlsx. Employees and read-only Monitor
+  accounts do not receive Excel exports or file downloads.
 
 ## 7. Report-form boundary
 

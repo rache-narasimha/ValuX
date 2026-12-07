@@ -38,9 +38,19 @@ def password_from_operator(generate: bool) -> str:
 def provision(args) -> None:
     if args.send_invite and not args.email:
         raise AuthError("--send-invite requires --email.")
+    if args.read_only and args.role != "father":
+        raise AuthError("--read-only requires --role father.")
     password = password_from_operator(args.generate_password or args.send_invite)
-    user = provision_user(args.user_id, args.name, args.role, password, email=args.email)
-    print(f"Provisioned {user['userId']} ({user['role']}).")
+    user = provision_user(
+        args.user_id,
+        args.name,
+        args.role,
+        password,
+        email=args.email,
+        read_only=args.read_only,
+    )
+    suffix = " (read-only Monitor)" if user.get("readOnly") else ""
+    print(f"Provisioned {user['userId']} ({user['role']}{suffix}).")
     if args.send_invite:
         mailer.send_activation_invite(args.email, user["userId"], user["name"], user["role"], password)
         mark_invite_email_sent(user["userId"], args.email)
@@ -100,10 +110,11 @@ def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description="ValuX authentication account operator")
     commands = root.add_subparsers(dest="command", required=True)
 
-    create = commands.add_parser("provision", help="Provision a father or employee account")
+    create = commands.add_parser("provision", help="Provision a CEO or employee account")
     create.add_argument("--user-id", required=True)
     create.add_argument("--name", required=True)
     create.add_argument("--role", choices=("father", "employee"), required=True)
+    create.add_argument("--read-only", action="store_true", help="Provision a read-only Monitor CEO account")
     create.add_argument("--email", help="Optional invite email shown as the default on activation")
     create.add_argument("--send-invite", action="store_true", help="Email generated temporary credentials to --email")
     create.add_argument("--generate-password", action="store_true")

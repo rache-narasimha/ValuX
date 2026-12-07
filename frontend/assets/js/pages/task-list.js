@@ -593,9 +593,12 @@
     reset();
   });
   loadMore.addEventListener("click", () => { visible += PAGE_SIZE; render(); });
-  document.getElementById("export-tasks").addEventListener("click", (event) => exportTasks(event.currentTarget));
+  const readOnly = WorkflowAccess.isReadOnly();
+  const taskExport = document.getElementById("export-tasks");
+  taskExport.hidden = readOnly;
+  taskExport.addEventListener("click", (event) => exportTasks(event.currentTarget));
   const institutionExport = document.getElementById("export-institutions");
-  institutionExport.hidden = WorkflowAccess.currentRole() !== "father";
+  institutionExport.hidden = WorkflowAccess.currentRole() !== "father" || readOnly;
   institutionExport.addEventListener("click", async (event) => {
     try {
       await ensureFullAnalytics();

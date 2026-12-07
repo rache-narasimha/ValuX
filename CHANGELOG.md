@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.7] - 2026-12-07
+
+### Changes
+- **Read-Only CEO (`Monitor`) Accounts & Preview-Only Enforcement:** Added auth migration `008_read_only_accounts.sql` (`auth.users.read_only`) and `--read-only` CLI provisioning (`backend/app/auth/cli.py`), surfacing `roleLabel: "Monitor"` and `readOnly: true` for read-only CEO users.
+- **Strict Read-Only & Download Restrictions:** Enforced `403` blocks across workflow mutations, task assignment/transfer targets, institution maintenance, report draft writes/deletes, file uploads/removals, completion emails, Excel exports, templates, final report generation, and all file downloads (`/downloads/*`, `/templates/*`, `/api/exports/workbook`, non-preview artifact downloads, `?download=1`) while keeping live and retained inline PDF previews (`preview_pdf` and read-only `/api/*preview` without DB/object-storage writes) active.
+- **Documentation & Regression Coverage:** Updated `docs/PRODUCT_RULES.md` (`Father/CEO` terminology standardized to `CEO`, plus documented Read-only CEO `Monitor` rules) and `docs/AUTHENTICATION.md`, extended `tests/test_workflow_access.js`, and added `tests/test_read_only_monitor.py`.
+
 ## [1.0.6] - 2026-12-07
 
 ### Fixes

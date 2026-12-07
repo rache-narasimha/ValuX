@@ -310,7 +310,7 @@
     const offline = state.preparationMethod === "offline";
     document.body.dataset.progressPreparation = offline ? "offline" : "online";
     element("preview-report").hidden = offline;
-    element("generate-docx").hidden = offline;
+    element("generate-docx").hidden = offline || Boolean(window.WorkflowAccess?.isReadOnly?.());
     window.dispatchEvent(new CustomEvent("sln:valuation-preparation-changed"));
   }
 
@@ -501,7 +501,7 @@
           bodyPayload.workNote = workNote;
         }
       }
-      const response = await fetch(`/api/progress/${mode}`, { method: "POST", signal: cancel?.signal, headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(ReportData.requestPayload(bodyPayload)) });
+      const response = await fetch(`/api/progress/${mode}`, { method: "POST", signal: cancel?.signal, headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }, { preview: mode === "preview" }), body: JSON.stringify(ReportData.requestPayload(bodyPayload)) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "The report could not be generated.");
       if (cancel?.signal.aborted) return null;

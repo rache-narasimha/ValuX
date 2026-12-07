@@ -29,10 +29,17 @@
 
   document.body.classList.add("report-linked");
   if (ReportData.readOnly) {
-    const artifact = task.status === "Closed" ? TaskStore.finalArtifact(task) : TaskStore.latestArtifact(task);
+    const monitorReadOnly = WorkflowAccess.isReadOnly();
+    const artifact = !monitorReadOnly && (task.status === "Closed" ? TaskStore.finalArtifact(task) : TaskStore.latestArtifact(task));
     const notice = document.createElement("section");
     notice.className = "report-task-context report-readonly-banner";
-    notice.innerHTML = `<div><strong>${WorkflowUI.escape(task.id)} · ${WorkflowUI.escape(task.status)} · Read-only</strong><p>Browse the inputs retained with this report. Photographs and maps are available in the retained document.</p></div><div class="report-readonly-actions">${artifact?.url ? `<a class="button-link primary" href="${WorkflowUI.escape(artifact.url)}">Download retained report</a>` : ""}<a class="button-link secondary" href="/tasks/detail?id=${encodeURIComponent(task.id)}">Assignment details</a></div>`;
+    const headline = monitorReadOnly
+      ? `${WorkflowUI.escape(task.id)} · ${WorkflowUI.escape(task.status)} · Read-only monitor`
+      : `${WorkflowUI.escape(task.id)} · ${WorkflowUI.escape(task.status)} · Read-only`;
+    const copy = monitorReadOnly
+      ? "Preview this report in read-only monitor mode. Editing, saving, generating, and file downloads are disabled."
+      : "Browse the inputs retained with this report. Photographs and maps are available in the retained document.";
+    notice.innerHTML = `<div><strong>${headline}</strong><p>${copy}</p></div><div class="report-readonly-actions">${artifact?.url ? `<a class="button-link primary" href="${WorkflowUI.escape(artifact.url)}">Download retained report</a>` : ""}<a class="button-link secondary" href="/tasks/detail?id=${encodeURIComponent(task.id)}">Assignment details</a></div>`;
     document.querySelector("header").insertAdjacentElement("afterend", notice);
     return;
   }

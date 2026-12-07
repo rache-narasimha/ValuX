@@ -109,7 +109,7 @@
     element("hold-task-button").hidden = !canChange || task.status !== "In Progress";
     element("resume-task-button").hidden = !canChange || task.status !== "On Hold";
     const reopen = element("reopen-task-button");
-    const fatherTerminalView = WorkflowAccess.currentRole() === "father" && ["Completed", "Closed"].includes(task.status);
+    const fatherTerminalView = WorkflowAccess.currentRole() === "father" && !WorkflowAccess.isReadOnly() && ["Completed", "Closed"].includes(task.status);
     reopen.hidden = !fatherTerminalView;
     reopen.disabled = fatherTerminalView && !WorkflowAccess.can("reopenTask", task);
     reopen.title = reopen.disabled ? `The ${TaskStore.REOPEN_WINDOW_DAYS}-day reopening window has expired.` : "";
@@ -142,7 +142,8 @@
 
     const closeButton = element("detail-close-request");
     const summary = paymentSummary();
-    closeButton.hidden = closed;
+    const hideClose = closed || WorkflowAccess.isReadOnly();
+    closeButton.hidden = hideClose;
     closeButton.disabled = !WorkflowAccess.can("closeTask", task) || summary.status !== "Received" || summary.outstanding !== 0;
     const reason = task.status !== "Completed"
       ? "Complete the report task to enable closing."
@@ -152,7 +153,7 @@
           ? "Settle the outstanding payment before closing."
           : "Payment is settled; the request can be closed.";
     element("detail-close-reason").textContent = reason;
-    element("detail-close-wrapper").hidden = closed;
+    element("detail-close-wrapper").hidden = hideClose;
     element("detail-close-wrapper").title = reason;
   }
 
@@ -170,15 +171,23 @@
       : bankUpload && task.institutionCode === "KB" ? "Valocity report"
       : artifact?.artifactType?.endsWith("_pdf") ? "PDF report" : "DOCX";
     if (artifact?.url) {
-      download.hidden = false;
-      download.title = `Download final ${artifactLabel}`;
-      download.setAttribute("aria-label", `Download final ${artifactLabel}`);
-      download.href = artifact.url;
-      download.setAttribute("download", artifact.filename || (task.reportGroup === "estimation" ? "final-estimation-report" : task.institutionCode === "KVB" ? "final-estimation.xlsx" : task.institutionCode === "KB" ? "final-valocity-report" : "final-report.docx"));
-      element("final-report-message").textContent = closed
-        ? `Final ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} and retained at closure.`
-        : `Completed ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)}.`;
-      verifyFinalReport(artifact);
+      if (WorkflowAccess.isReadOnly()) {
+        download.hidden = true;
+        download.removeAttribute("href");
+        element("final-report-message").textContent = closed
+          ? `Final ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} and retained at closure (downloads disabled in Monitor mode).`
+          : `Completed ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} (downloads disabled in Monitor mode).`;
+      } else {
+        download.hidden = false;
+        download.title = `Download final ${artifactLabel}`;
+        download.setAttribute("aria-label", `Download final ${artifactLabel}`);
+        download.href = artifact.url;
+        download.setAttribute("download", artifact.filename || (task.reportGroup === "estimation" ? "final-estimation-report" : task.institutionCode === "KVB" ? "final-estimation.xlsx" : task.institutionCode === "KB" ? "final-valocity-report" : "final-report.docx"));
+        element("final-report-message").textContent = closed
+          ? `Final ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} and retained at closure.`
+          : `Completed ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)}.`;
+        verifyFinalReport(artifact);
+      }
     } else {
       download.hidden = true;
       element("final-report-message").textContent = closed
@@ -186,7 +195,9 @@
         : `No completed ${artifactLabel} is currently available for download.`;
     }
     const deadline = TaskStore.reopenDeadline(task);
-    element("reopen-deadline").textContent = WorkflowAccess.currentRole() === "father"
+    element("reopen-deadline").textContent = WorkflowAccess.isReadOnly()
+      ? ""
+      : WorkflowAccess.currentRole() === "father"
       ? task.status === "Completed"
         ? "Reopening is available while the task is Completed."
         : !deadline

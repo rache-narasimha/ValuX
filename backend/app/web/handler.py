@@ -133,6 +133,11 @@ def practice_report_accessible(name, user_id):
     return not name.startswith("practice-report-") or name.startswith(f"practice-report-{user_id}-")
 
 
+def _require_writable_session(session, message="Read-only monitor accounts cannot perform this action."):
+    if session.get("read_only"):
+        raise AuthError(message, 403, "forbidden")
+
+
 def _require_complete_and_email_preflight(task_code, payload, session, *, practice_error: str):
     complete_and_email = bool(payload.get("completeAndEmail"))
     work_note = str(payload.get("workNote") or "")
@@ -405,6 +410,7 @@ class Handler:
                 self.send_json(agricultural_schema_payload())
                 return
             if path.startswith("/downloads/"):
+                _require_writable_session(session, "Read-only monitor accounts can preview only and cannot download files.")
                 file_path = OUTPUT_DIR / Path(unquote(path)).name
                 if not practice_report_accessible(file_path.name, session["user_id"]):
                     self.send_error(404)
@@ -429,6 +435,7 @@ class Handler:
                 )
                 return
             if path in {"/templates/general-master.docx", "/templates/agricultural-master.docx"}:
+                _require_writable_session(session, "Read-only monitor accounts cannot download report templates.")
                 kind = "agricultural" if "agricultural" in path else "general"
                 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
                 template_path = OUTPUT_DIR / f"{kind}-offline-template-{time.time_ns()}.docx"
@@ -445,6 +452,7 @@ class Handler:
                 )
                 return
             if path == "/templates/kvb-valuation.xlsx":
+                _require_writable_session(session, "Read-only monitor accounts cannot download report templates.")
                 try:
                     generated = generate_kvb_template()
                 except FileNotFoundError:
@@ -486,6 +494,8 @@ class Handler:
             if file_path is None:
                 self.send_error(404)
                 return
+            if path in {"/tasks/new", "/tasks/new/"} and session.get("read_only"):
+                raise AuthError("Read-only monitor accounts cannot create tasks.", 403, "forbidden")
             valuation_kind = {
                 "/valuation/general": "general",
                 "/valuation/agricultural": "agricultural",
@@ -560,7 +570,10 @@ class Handler:
             task_code = task_code_from(self, payload)
             if task_code:
                 auth_routes.verify_csrf(self)
-                payload = report_service.hydrate_media(task_code, payload, session)
+                is_preview = request_path.endswith("/preview")
+                payload = report_service.hydrate_media(
+                    task_code, payload, session, readonly_preview=is_preview
+                )
             require_online_media(payload.get("photos"), payload.get("map"))
             OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             is_agricultural = request_path in agricultural_paths
@@ -568,6 +581,7 @@ class Handler:
             complete_and_email = False
             work_note = ""
             if not is_preview:
+                _require_writable_session(session, "Read-only monitor accounts cannot generate or download reports.")
                 complete_and_email, work_note = _require_complete_and_email_preflight(
                     task_code,
                     payload,
@@ -577,12 +591,14 @@ class Handler:
             expected_report_key = "valuation-agricultural" if is_agricultural else "valuation-general"
             revaluation = False
             if task_code:
-                report_task = report_service.require_report_key(task_code, session, expected_report_key)
+                report_task = report_service.require_report_key(
+                    task_code, session, expected_report_key, readonly_preview=is_preview
+                )
                 payload = report_service.lock_task_report_payload(report_task, payload)
                 revaluation = report_task["report_group"] == "revaluation"
                 if not is_preview:
                     report_service.require_current_preview(task_code, session, payload.get("preview_id", ""))
-                if not is_agricultural and not complete_and_email:
+                if not is_agricultural and not complete_and_email and not session.get("read_only"):
                     cached = report_service.cached_general_report(task_code, session, payload, preview=is_preview, pdf=payload.get("format") == "pdf")
                     if cached:
                         self.send_json(cached)
@@ -598,26 +614,31 @@ class Handler:
                     raise ValueError("The form changed after preview. Preview the latest report before downloading.")
                 preview_id = expected_token
                 cached_name = f"{prefix}-preview-{preview_id}"
-                if is_preview and all((OUTPUT_DIR / f"{cached_name}{suffix}").is_file() for suffix in (".docx", ".pdf")):
+                if is_preview and not session.get("read_only") and all((OUTPUT_DIR / f"{cached_name}{suffix}").is_file() for suffix in (".docx", ".pdf")):
                     self.send_json({"ok": True, "preview": f"/previews/{cached_name}.pdf", "preview_id": preview_id, "reused": True})
                     return
             if preview_id and not re.fullmatch(r"\d+", preview_id):
                 raise ValueError("Invalid preview identifier")
             generation_id = str(time.time_ns())
-            preview_input = report_service.preview_input_fingerprint(task_code, session) if task_code and is_preview else None
-            base_name = f"{prefix}-preview-{preview_id}" if is_preview else f"{prefix}-report-{generation_id}"
+            readonly_preview = bool(is_preview and session.get("read_only"))
+            preview_input = report_service.preview_input_fingerprint(task_code, session) if task_code and is_preview and not readonly_preview else None
+            base_name = (
+                f"practice-report-{session['user_id']}-{prefix}-monitor-{generation_id}"
+                if readonly_preview
+                else (f"{prefix}-preview-{preview_id}" if is_preview else f"{prefix}-report-{generation_id}")
+            )
             docx_name = f"{base_name}.docx"
             docx_path = OUTPUT_DIR / docx_name
             generator = generate_agricultural_docx if is_agricultural else generate_docx
             requested_format = "pdf" if is_preview else payload.get("format", "docx")
-            preview_docx = OUTPUT_DIR / f"{prefix}-preview-{preview_id}.docx" if preview_id else None
-            preview_pdf = OUTPUT_DIR / f"{prefix}-preview-{preview_id}.pdf" if preview_id else None
+            preview_docx = OUTPUT_DIR / f"{prefix}-preview-{preview_id}.docx" if preview_id and not readonly_preview else None
+            preview_pdf = OUTPUT_DIR / f"{prefix}-preview-{preview_id}.pdf" if preview_id and not readonly_preview else None
             reuse_preview = not is_preview and preview_docx is not None and preview_docx.exists()
             if reuse_preview:
                 shutil.copyfile(preview_docx, docx_path)
             else:
                 generator(values, docx_path, payload.get("photos", []), payload.get("map"), revaluation=revaluation)
-            if task_code and is_preview and not is_agricultural:
+            if task_code and is_preview and not is_agricultural and not readonly_preview:
                 report_service.register_artifact(
                     task_code, session, content=docx_path.read_bytes(),
                     filename=report_service.valuation_download_filename(task_code, session, ".docx"),
@@ -640,11 +661,13 @@ class Handler:
                     shutil.copyfile(preview_pdf, pdf_path)
                 else:
                     convert_document_to_pdf(docx_path, pdf_path, timeout=60)
+                if readonly_preview and docx_path.exists():
+                    docx_path.unlink()
                 if not pdf_path.exists():
                     raise RuntimeError("PDF conversion did not produce an output file")
                 pdf_bytes = pdf_path.read_bytes()
                 artifact = None
-                if task_code:
+                if task_code and not readonly_preview:
                     artifact = report_service.register_artifact(
                         task_code, session, content=pdf_bytes, filename=pdf_name if is_preview and is_agricultural else report_service.valuation_download_filename(task_code, session, ".pdf"),
                         artifact_type="preview_pdf", source="generated", payload=payload, current=False,
@@ -717,6 +740,7 @@ class Handler:
             complete_and_email = False
             work_note = ""
             if not is_preview and not totals_only:
+                _require_writable_session(session, "Read-only monitor accounts cannot generate or download workbooks.")
                 if bool(payload.get("completeAndEmail")) and mode != "completed":
                     raise ValueError("Generate and send email is available only in Fill online mode.")
                 complete_and_email, work_note = _require_complete_and_email_preflight(
@@ -728,6 +752,7 @@ class Handler:
             if task_code and mode == "completed":
                 state, preview_input = report_service.online_estimation_draft(
                     task_code, session, None if is_preview else preview_id,
+                    readonly_preview=is_preview,
                 )
             if mode == "completed":
                 validate_online_estimation(state)
@@ -740,13 +765,18 @@ class Handler:
             generation_id = str(time.time_ns())
             generated = generate_estimation_workbook(state, mode=mode)
             if is_preview:
-                pdf_name = f"estimation-preview-{generation_id}.pdf"
+                readonly_preview = bool(session.get("read_only"))
+                pdf_name = (
+                    f"practice-report-{session['user_id']}-estimation-preview-{generation_id}.pdf"
+                    if readonly_preview
+                    else f"estimation-preview-{generation_id}.pdf"
+                )
                 with TemporaryDirectory(prefix="valux-estimation-preview-") as temporary:
                     root = Path(temporary)
                     xlsx_path = generated.save(root / Path(pdf_name).with_suffix(".xlsx"))
                     pdf = convert_document_bytes_to_pdf(xlsx_path, timeout=90)
                 artifact = None
-                if task_code and mode == "completed":
+                if task_code and mode == "completed" and not readonly_preview:
                     artifact = report_service.register_artifact(
                         task_code, session, content=pdf, filename=pdf_name,
                         artifact_type="preview_pdf", source="generated", payload=state, current=False,
@@ -813,6 +843,7 @@ class Handler:
         try:
             session = auth_routes.require_full_session(self)
             auth_routes.verify_csrf(self)
+            _require_writable_session(session, "Read-only monitor accounts cannot upload estimation workbooks.")
             task_code = task_code_from(self)
             if task_code:
                 report_service.require_report_key(task_code, session, "estimation")
@@ -899,6 +930,7 @@ class Handler:
         try:
             session = auth_routes.require_full_session(self)
             auth_routes.verify_csrf(self)
+            _require_writable_session(session, "Read-only monitor accounts cannot attach valuation reports.")
             task_code = task_code_from(self)
             size = int(self.headers.get("Content-Length", "0"))
             if size <= 0:
@@ -962,6 +994,7 @@ class Handler:
         try:
             session = auth_routes.require_full_session(self)
             auth_routes.verify_csrf(self)
+            _require_writable_session(session, "Read-only monitor accounts cannot attach completed reports.")
             if session.get("role") not in {"father", "employee"}:
                 raise report_service.ReportDataError("Your account cannot attach completed valuation reports.", 403, "forbidden")
             task_code = task_code_from(self)
@@ -1032,6 +1065,7 @@ class Handler:
         try:
             session = auth_routes.require_full_session(self)
             auth_routes.verify_csrf(self)
+            _require_writable_session(session, "Read-only monitor accounts cannot remove report attachments.")
             task_code = task_code_from(self)
             if task_code:
                 task = report_service.remove_latest_artifact(task_code, session)
@@ -1074,6 +1108,7 @@ class Handler:
             task_code = task_code_from(self, payload)
             if request_path.endswith("/template"):
                 auth_routes.verify_csrf(self)
+                _require_writable_session(session, "Read-only monitor accounts cannot download report templates.")
                 report_type = payload.get("requestedReportType")
                 practice = self.headers.get("X-Practice-Mode") == "1"
                 if (not task_code and not practice) or report_type not in {"progress", "completion"}:
@@ -1091,39 +1126,47 @@ class Handler:
                 filename = f"{report_type.title()}_Offline_Template.docx"
                 self.send_file(Path(filename), data=content, headers=[("Content-Disposition", f'attachment; filename="{filename}"')])
                 return
+            is_preview = request_path.endswith("/preview")
             if task_code:
                 auth_routes.verify_csrf(self)
-                report_service.validate_linked_assessment(task_code, payload, session)
-                payload = report_service.hydrate_media(task_code, payload, session)
+                report_service.validate_linked_assessment(task_code, payload, session, readonly_preview=is_preview)
+                payload = report_service.hydrate_media(task_code, payload, session, readonly_preview=is_preview)
             OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-            is_preview = request_path.endswith("/preview")
             requested_format = "pdf" if (is_preview or payload.get("format") == "pdf") else "docx"
             complete_and_email = False
             work_note = ""
             if not is_preview:
+                _require_writable_session(session, "Read-only monitor accounts cannot generate or complete reports.")
                 complete_and_email, work_note = _require_complete_and_email_preflight(
                     task_code,
                     payload,
                     session,
                     practice_error="Open an assigned progress or completion task to complete and email its report.",
                 )
+            readonly_preview = bool(is_preview and session.get("read_only"))
             generation_id = str(time.time_ns())
             preview_id = generation_id if is_preview else str(payload.get("preview_id") or "")
-            preview_input = report_service.preview_input_fingerprint(task_code, session) if task_code and is_preview else None
+            preview_input = report_service.preview_input_fingerprint(task_code, session) if task_code and is_preview and not readonly_preview else None
             if preview_id and not re.fullmatch(r"\d+", preview_id):
                 raise ValueError("Invalid preview identifier")
             if task_code and not is_preview:
                 report_service.require_current_preview(task_code, session, preview_id)
-            prefix = "progress-completion-preview" if is_preview else "progress-completion-report"
+            prefix = (
+                f"practice-report-{session['user_id']}-progress-completion-monitor"
+                if readonly_preview
+                else ("progress-completion-preview" if is_preview else "progress-completion-report")
+            )
             docx_path = OUTPUT_DIR / f"{prefix}-{generation_id}.docx"
             generated = generate_progress_report(payload, docx_path)
             if is_preview:
                 pdf_path = docx_path.with_suffix(".pdf")
                 convert_document_to_pdf(docx_path, pdf_path, timeout=90)
+                if readonly_preview and docx_path.exists():
+                    docx_path.unlink()
                 if not pdf_path.exists():
                     raise RuntimeError("Progress report preview conversion did not produce a PDF.")
                 artifact = None
-                if task_code:
+                if task_code and not readonly_preview:
                     artifact = report_service.register_artifact(
                         task_code, session, content=pdf_path.read_bytes(), filename=pdf_path.name,
                         artifact_type="preview_pdf", source="generated", payload=payload, current=False,
@@ -1185,7 +1228,8 @@ class Handler:
 
     def handle_table_export(self):
         try:
-            auth_routes.require_full_session(self)
+            session = auth_routes.require_full_session(self)
+            _require_writable_session(session, "Read-only monitor accounts cannot export Excel workbooks.")
             size = int(self.headers.get("Content-Length", "0"))
             if size <= 0 or size > 5 * 1024 * 1024:
                 raise ValueError("The export request is empty or too large.")

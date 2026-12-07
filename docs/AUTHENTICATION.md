@@ -47,6 +47,11 @@ docker compose exec app python -m backend.app.auth.cli provision \
   --email "lava@example.com" --send-invite
 ```
 
+Add `--read-only` (only with `--role father`) to provision a read-only Monitor
+account (`roleLabel: "Monitor"`) with full CEO visibility and inline PDF
+previews, while blocking downloads, exports, task actions, report writes, and
+institution edits.
+
 Omit `--send-invite` (and pass `--generate-password`) to display the one-time
 password for private operator handoff instead; it expires after seven days.
 

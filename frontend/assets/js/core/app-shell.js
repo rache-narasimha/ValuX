@@ -108,7 +108,8 @@
     const shortcut = (icon, label, title, target) => `<a class="header-section-link" href="${dashboard}#${target}" aria-label="${label}" title="${title}"><span class="app-inline-icon">${icons[icon]}</span><span class="header-section-label">${label}</span></a>`;
     let context = "";
     if (path === "/tasks") {
-      context = `<a class="header-context-link header-dashboard-link" href="/">Dashboard</a><a class="header-context-link header-primary-link" href="/tasks/new"><span class="app-inline-icon">${icons.add}</span>New assignment</a>`;
+      const writable = !window.__VALUX_AUTH_CONTEXT__?.user?.readOnly;
+      context = `<a class="header-context-link header-dashboard-link" href="/">Dashboard</a>${writable ? `<a class="header-context-link header-primary-link" href="/tasks/new"><span class="app-inline-icon">${icons.add}</span>New assignment</a>` : ""}`;
     } else if (path === "/tasks/new") {
       context = '<a class="header-context-link" href="/tasks">Cancel and return</a>';
     } else if (path === "/practice" || path.startsWith("/settings/")) {

@@ -128,7 +128,13 @@ def _actor(session: dict[str, Any]) -> dict[str, Any]:
         "name": session["display_name"],
         "role": session["role"],
         "login": session["login_id"],
+        "read_only": bool(session.get("read_only")),
     }
+
+
+def _require_writable_actor(actor: dict[str, Any], message: str = "Read-only monitor accounts cannot modify tasks or workflow state.") -> None:
+    if actor.get("read_only"):
+        raise WorkflowError(message, 403, "forbidden")
 
 
 def _identity(value: Any) -> str:
@@ -520,7 +526,7 @@ def _check_version(row: dict[str, Any], supplied: Any) -> None:
 
 
 def _can_change(actor: dict[str, Any], row: dict[str, Any]) -> bool:
-    return actor["role"] == "father" or row.get("assignee_user_id") == actor["id"]
+    return not actor.get("read_only") and (actor["role"] == "father" or row.get("assignee_user_id") == actor["id"])
 
 
 def _update_task(database, task_id: uuid.UUID, assignments: str, values: tuple[Any, ...]) -> None:
@@ -560,6 +566,7 @@ def set_preparation_source(database, task, actor, source):
 
 def record_template_download(task_code, session, *, linked_report_inputs=None):
     actor = _actor(session)
+    _require_writable_actor(actor, "Read-only monitor accounts cannot download templates.")
     with connection() as database:
         task = _task_row(database, task_code, lock=True)
         if not _can_change(actor, task) or task["status"] not in {"In Progress", "On Hold"}:
@@ -669,7 +676,7 @@ def _refresh_linked_reports(database, estimation, actor):
 
 def query_employees(database):
     return database.execute(
-        "SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' ORDER BY CASE role WHEN 'father' THEN 0 ELSE 1 END, display_name"
+        "SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' AND COALESCE(read_only, FALSE) = FALSE ORDER BY CASE role WHEN 'father' THEN 0 ELSE 1 END, display_name"
     )
 
 
@@ -884,6 +891,7 @@ def summary(group: str = "all") -> dict[str, int]:
 
 def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
     actor = _actor(session)
+    _require_writable_actor(actor, "Read-only monitor accounts cannot create tasks.")
     report_key = _required(payload.get("reportKey"), "Select a supported report type.")
     revaluation = report_key == "revaluation"
     if not revaluation and report_key not in REPORTS:
@@ -913,7 +921,7 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
         assignee = None
         if assignee_value:
             assignee = database.execute(
-                "SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' AND (user_id = %s OR display_name = %s) ORDER BY (user_id = %s) DESC, user_id",
+                "SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' AND COALESCE(read_only, FALSE) = FALSE AND (user_id = %s OR display_name = %s) ORDER BY (user_id = %s) DESC, user_id",
                 (assignee_value.lower(), assignee_value, assignee_value.lower()),
             ).fetchone()
             if not assignee:
@@ -1078,6 +1086,7 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
 
 def _mutate(task_code: str, payload: dict[str, Any], session: dict[str, Any], action) -> dict[str, Any]:
     actor = _actor(session)
+    _require_writable_actor(actor)
     with connection() as database:
         # Estimation correction locks the parent before its dependants. Use the
         # same order for child actions, including Completion's permanent lock.
@@ -1113,7 +1122,7 @@ def assign(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> 
         note = _text(values.get("note"))
         if row["status"] not in {"Unassigned", "In Progress", "On Hold"}:
             raise WorkflowError("This task cannot be assigned in its current state.", 409, "invalid_transition")
-        target = database.execute("SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' AND (user_id = %s OR display_name = %s) ORDER BY (user_id = %s) DESC, user_id", (target_value.lower(), target_value, target_value.lower())).fetchone()
+        target = database.execute("SELECT id, user_id, display_name, role FROM auth.users WHERE status = 'active' AND COALESCE(read_only, FALSE) = FALSE AND (user_id = %s OR display_name = %s) ORDER BY (user_id = %s) DESC, user_id", (target_value.lower(), target_value, target_value.lower())).fetchone()
         if not target:
             raise WorkflowError("Select a valid employee.")
         if actor["role"] == "employee" and row.get("assignee_user_id") != actor["id"] and target["id"] != actor["id"]:
@@ -1187,6 +1196,7 @@ def mark_report_removed(task_code: str, payload: dict[str, Any], session: dict[s
 def validate_completion_ready(task_code: str, work_note: str, session: dict[str, Any]) -> str:
     """Validate actor authorization, In Progress state, and required work note before complete-and-email."""
     actor = _actor(session)
+    _require_writable_actor(actor, "Read-only monitor accounts cannot complete or email reports.")
     note = _text(work_note)
     if not note:
         raise WorkflowError("Add a completion work note before completing and emailing the report.", 400, "work_note_required")

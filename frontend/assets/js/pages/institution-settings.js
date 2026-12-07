@@ -5,6 +5,9 @@
   const list = document.getElementById("institution-settings-list");
   const form = document.getElementById("institution-settings-form");
   const error = document.getElementById("institution-settings-error");
+  const editorCard = form.closest(".settings-editor");
+  const resetButton = document.getElementById("reset-institutions");
+  const readOnly = WorkflowAccess.isReadOnly();
   let editingCode = "";
 
   if (WorkflowAccess.currentRole() !== "father") {
@@ -12,14 +15,18 @@
     document.getElementById("institution-settings-denied").hidden = false;
     return;
   }
+  if (readOnly) {
+    if (editorCard) editorCard.hidden = true;
+    resetButton.hidden = true;
+  }
 
   function render() {
     const groups = InstitutionStore.grouped(true);
     list.innerHTML = ["Bank", "NBFC"].map((type) => `<section class="settings-group"><h2>${type === "Bank" ? "Banks" : "NBFCs"}</h2><div class="settings-list">${groups[type].map((item) => `<article class="institution-setting-row${item.active ? "" : " is-inactive"}">
       <span class="institution-swatch" style="--institution-color:${item.color}"></span>
       <div><strong>${WorkflowUI.escape(item.code)} · ${WorkflowUI.escape(item.name)}</strong><small>${item.active ? "Available in forms and dashboards" : "Inactive — retained for historical tasks"}</small></div>
-      <button type="button" class="quiet-button" data-edit-institution="${WorkflowUI.escape(item.code)}">Edit</button>
-      <button type="button" class="quiet-button" data-toggle-institution="${WorkflowUI.escape(item.code)}">${item.active ? "Deactivate" : "Reactivate"}</button>
+      ${readOnly ? "" : `<button type="button" class="quiet-button" data-edit-institution="${WorkflowUI.escape(item.code)}">Edit</button>
+      <button type="button" class="quiet-button" data-toggle-institution="${WorkflowUI.escape(item.code)}">${item.active ? "Deactivate" : "Reactivate"}</button>`}
     </article>`).join("")}</div></section>`).join("");
   }
 
@@ -33,6 +40,7 @@
   }
 
   list.addEventListener("click", async (event) => {
+    if (readOnly) return;
     const edit = event.target.closest("[data-edit-institution]");
     const toggle = event.target.closest("[data-toggle-institution]");
     if (edit) {
@@ -60,6 +68,7 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (readOnly) return;
     try {
       await InstitutionStore.upsert({
         type: document.getElementById("institution-kind").value,
@@ -76,7 +85,8 @@
     }
   });
   document.getElementById("cancel-institution-edit").addEventListener("click", clearForm);
-  document.getElementById("reset-institutions").addEventListener("click", async () => {
+  resetButton.addEventListener("click", async () => {
+    if (readOnly) return;
     if (!confirm("Restore the original working institution list and colours?")) return;
     try {
       await InstitutionStore.reset();

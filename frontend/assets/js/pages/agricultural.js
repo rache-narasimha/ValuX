@@ -420,7 +420,8 @@ function applyPreparationMode() {
       if (!control.dataset.preparationMethod) control.disabled = !visible || control.dataset.practiceSubmitted === "true" || control.dataset.assignmentLocked === "true";
     });
   });
-  ["preview-report", "generate-docx"].forEach((id) => byId(id).toggleAttribute("hidden", !online));
+  byId("preview-report").toggleAttribute("hidden", !online);
+  byId("generate-docx").toggleAttribute("hidden", !online || Boolean(window.WorkflowAccess?.isReadOnly?.()));
   if (state.sections[state.current]?.hidden) show(state.sectionPlan.findIndex((section) => section.id === "preparation"));
   else updateNavigation();
   exampleAssistance?.refresh();
@@ -712,7 +713,7 @@ byId("preview-report").onclick = async () => {
     const response = await fetch("/api/agricultural/preview", {
       signal: cancel.signal,
       method: "POST",
-      headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }),
+      headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }, { preview: true }),
       body: JSON.stringify(ReportData.requestPayload(reportPayload())),
     }).then(async (result) => {
       const data = await result.json();

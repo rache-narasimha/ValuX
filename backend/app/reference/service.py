@@ -62,6 +62,8 @@ def list_institutions(include_inactive: bool = False) -> list[dict[str, Any]]:
 def _require_father(session: dict[str, Any]) -> None:
     if session["role"] != "father":
         raise WorkflowError("Only the CEO can maintain institution settings.", 403, "forbidden")
+    if session.get("read_only"):
+        raise WorkflowError("Read-only monitor accounts cannot modify institution settings.", 403, "forbidden")
 
 
 def upsert(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:

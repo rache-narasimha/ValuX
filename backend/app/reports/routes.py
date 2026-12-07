@@ -64,6 +64,8 @@ def handle_get(handler, path: str) -> bool:
             return True
         record = service.artifact_file(unquote(artifact_match.group(1)), artifact_match.group(2), session)
         force_download = (parse_qs(urlparse(handler.path).query).get("download") or [""])[-1] == "1"
+        if session.get("read_only") and (force_download or record["artifactType"] != "preview_pdf"):
+            raise AuthError("Read-only monitor accounts can preview only and cannot download files.", 403, "forbidden")
         disposition = "inline" if record["artifactType"] == "preview_pdf" and not force_download else "attachment"
         handler.send_file(
             record["path"],

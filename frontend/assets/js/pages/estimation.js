@@ -535,9 +535,11 @@
     const ready = Boolean(finalReport && !outdated);
     const fileName = finalReport?.fileName || retained?.filename || "";
     const previewReady = Boolean(ReportData.preview()?.totalsReviewed);
-    const retainedDownload = ready && finalReport.url
+    const monitorReadOnly = Boolean(window.WorkflowAccess?.isReadOnly?.());
+    const retainedDownload = !monitorReadOnly && ready && finalReport.url
       ? `<a class="button-link secondary report-file-download" href="${escapeHtml(finalReport.url)}${finalReport.url.includes("?") ? "&" : "?"}download=1" download title="Download Excel report" aria-label="Download Excel report"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 15v4h14v-4"/></svg></a>` : "";
-    return `<section class="output-grid"><div class="output-card ${ready ? "is-complete" : "is-pending"}"><div class="report-output-record"><span class="report-output-icon" aria-hidden="true">${ready ? "✓" : outdated ? "!" : "↓"}</span><div class="report-output-copy"><h3>${ready ? "Excel report ready" : outdated ? "Report outdated—generate again" : "Prepare Excel report"}</h3>${fileName ? `<p class="report-output-filename" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</p>` : ""}<p>${ready ? task?.status === "In Progress" ? "Saved to this report. Mark the task Completed when your review is finished." : "Generated from the current workbook inputs." : "Preview the current workbook, then generate a fresh Excel report."}</p></div><div class="output-actions"><button type="button" class="primary" id="generate-from-review" ${previewReady ? "" : "disabled"}>${ready ? "Generate again" : "Generate Excel"}</button>${retainedDownload}</div></div></div></section>`;
+    const actionsHtml = monitorReadOnly ? "" : `<div class="output-actions"><button type="button" class="primary" id="generate-from-review" ${previewReady ? "" : "disabled"}>${ready ? "Generate again" : "Generate Excel"}</button>${retainedDownload}</div>`;
+    return `<section class="output-grid"><div class="output-card ${ready ? "is-complete" : "is-pending"}"><div class="report-output-record"><span class="report-output-icon" aria-hidden="true">${ready ? "✓" : outdated ? "!" : "↓"}</span><div class="report-output-copy"><h3>${ready ? "Excel report ready" : outdated ? "Report outdated—generate again" : "Prepare Excel report"}</h3>${fileName ? `<p class="report-output-filename" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</p>` : ""}<p>${ready ? task?.status === "In Progress" ? "Saved to this report. Mark the task Completed when your review is finished." : "Generated from the current workbook inputs." : "Preview the current workbook, then generate a fresh Excel report."}</p></div>${actionsHtml}</div></div></section>`;
   }
 
   function typicalMultiplier(sheet) {
@@ -1544,7 +1546,8 @@
     $("generate-xlsx").disabled = !enabled || state.details.workMode !== "online" || !currentPreview;
     $("download-offline").disabled = !enabled || state.details.workMode !== "offline";
     const online = state.details.workMode === "online" && !industrialCentreLine();
-    $("generate-xlsx").hidden = !online;
+    const monitorReadOnly = Boolean(window.WorkflowAccess?.isReadOnly?.());
+    $("generate-xlsx").hidden = !online || monitorReadOnly;
     $("download-offline").hidden = true;
     $("review-report").hidden = !online;
   }
@@ -1773,7 +1776,7 @@
         const response = await fetch(restore ? "/api/estimation/totals" : "/api/estimation/preview", {
           method: "POST",
           signal,
-          headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }),
+          headers: await ReportData.requestHeaders({ "Content-Type": "application/json" }, { preview: true }),
           body: JSON.stringify(ReportData.requestPayload({ state, mode: previewMode, preview_id: restoredPreview?.id })),
         });
         const preview = await response.json();
