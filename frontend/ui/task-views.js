@@ -10,6 +10,10 @@ function badge(value, kind, label = value) {
   return h("span", { class: [`${kind}-badge`, className] }, text(label));
 }
 
+function paymentBadge(payment, prefix = "") {
+  return badge(payment.overdue ? "Overdue" : payment.status, "payment", prefix + TaskStore.paymentStatusLabel(payment));
+}
+
 function rowAction(task) {
   const artifact = task.status === "Closed" ? TaskStore.finalArtifact(task)
     : task.status === "Completed" ? TaskStore.latestArtifact(task) : null;
@@ -49,7 +53,7 @@ function rowView(task, variant) {
   const payment = TaskStore.paymentSummary(task);
   const statusBadge = badge(task.status, "status");
   const paymentParts = [
-    badge(payment.status, "payment"),
+    paymentBadge(payment),
     h("small", payment.outstanding === null ? "N/A" : `${WorkflowUI.currency(payment.outstanding)} due`),
     paymentControl(task),
   ];
@@ -115,7 +119,7 @@ export function paintTaskBadges(host, task, canAssign, onAssign) {
         assignee, h("span", { "aria-hidden": "true" }, "›"),
       ])
       : h("span", { class: "soft-badge" }, assignee),
-    badge(task.payment.status, "payment", `Payment: ${task.payment.status}`),
+    paymentBadge(TaskStore.paymentSummary(task), "Payment: "),
   ]);
 }
 

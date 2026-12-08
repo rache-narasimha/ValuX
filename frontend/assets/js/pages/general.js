@@ -594,7 +594,7 @@ function setProcessing(active, title = "", stage = "") {
   byId("processing-title").textContent = title || "Processing report";
   byId("processing-stage").textContent = stage || "Please wait…";
   byId("preview-report").disabled = active;
-  byId("generate-docx").disabled = active || !state.previewReady;
+  byId("generate-docx").disabled = active || !state.previewReady || Boolean(window.WorkflowAccess?.isReadOnly?.());
   byId("valuation-form").setAttribute("aria-busy", String(active));
 }
 function visibleSectionIndexes() {
@@ -771,7 +771,7 @@ function applyRules() {
     }
   }
   byId("preview-report").toggleAttribute("hidden", !online);
-  byId("generate-docx").toggleAttribute("hidden", !online || Boolean(window.WorkflowAccess?.isReadOnly?.()));
+  byId("generate-docx").toggleAttribute("hidden", !online);
   const showSale = byId("sale_agreement.used")?.checked === true;
   document
     .querySelector('[data-field="sale_agreement.details"]')
@@ -1032,7 +1032,7 @@ async function init() {
   if (restoredPreview?.id && state.photos.length && state.map) {
     state.previewId = restoredPreview.id;
     state.previewReady = true;
-    byId("generate-docx").disabled = false;
+    byId("generate-docx").disabled = Boolean(window.WorkflowAccess?.isReadOnly?.());
     byId("status").textContent = "Latest preview restored";
   }
 }

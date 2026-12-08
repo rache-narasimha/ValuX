@@ -32,9 +32,9 @@
     const preview = { ...task, payment: { ...task.payment, ...values() } };
     const summary = TaskStore.paymentSummary(preview);
     document.getElementById("shared-payment-outstanding").textContent = summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding);
-    document.getElementById("shared-payment-state").textContent = summary.status;
+    document.getElementById("shared-payment-state").textContent = TaskStore.paymentStatusLabel(summary);
     const close = document.getElementById("shared-close-request");
-    close.disabled = task.status !== "Completed" || summary.status !== "Received" || summary.outstanding !== 0;
+    close.disabled = task.status !== "Completed" || summary.status !== "Fully Received" || summary.outstanding !== 0;
     const reason = task.status !== "Completed"
       ? "Complete the report task to enable closing."
       : summary.outstanding === null

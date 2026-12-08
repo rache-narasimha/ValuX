@@ -57,8 +57,11 @@ deferred, a separate explicit user request is required before implementation.
   be created as an unassigned task under the current implementation.
 - Employees do not see aggregate institution income, received, or outstanding
   business analytics.
-- Employees cannot cancel tasks, reopen Completed or Closed tasks, or maintain institution
-  settings.
+- Employees cannot cancel tasks, reopen Closed tasks or tasks assigned to
+  others, or maintain institution settings. Employees can directly reopen their
+  own assigned Completed tasks within 3 working days (Mon–Sat) of completion;
+  after 3 working days they can prompt a reopen request notifying the CEO
+  (K. Sivaprasad).
 
 ### CEO rules
 
@@ -67,7 +70,9 @@ deferred, a separate explicit user request is required before implementation.
 - The CEO can work on any assigned report, transfer active tasks, and
   manage workflow actions.
 - The CEO alone can cancel a task.
-- The CEO alone can reopen an eligible Completed or Closed task.
+- The CEO alone can reopen a Closed task (within 15 calendar days) and can reopen
+  any Completed task regardless of age, including upon an employee reopen
+  request notification.
 - The CEO sees aggregate institution workload and financial analytics
   and can maintain the configured bank/NBFC list.
 
@@ -135,9 +140,14 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Cancellation reasons are Created by Mistake, Wrong Details, and Custom.
   Custom requires a work-note explanation. Cancellation is recorded in
   activity history.
-- Only the CEO may reopen a task, with a mandatory work note. Completed
-  tasks have no reopening deadline. Closed tasks can be reopened through the
-  fifteenth tenant calendar day after closure. A newly
+- Reopening a task always requires a mandatory work note. The CEO may reopen any
+  Completed task without a deadline, or a Closed task through the fifteenth
+  tenant calendar day after closure. An assigned employee may reopen their own
+  Completed task within 3 working days (Mon–Sat, Sundays excluded) of the
+  completion date; after 3 working days, clicking Reopen prompts them to send a
+  reopen request (with reason) to the CEO (`K. Sivaprasad`), creating an in-app
+  notification linking to the task so the CEO can use Reopen task. Closed tasks
+  remain strictly CEO-only to reopen. A newly
   generated DOCX is required before completing an ordinary valuation again.
   Karur Vysya Bank requires a newly attached completed KVB XLSX; Karnataka
   Bank requires a newly attached Valocity DOCX or PDF. An estimation requires
@@ -215,14 +225,23 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Outstanding is always `agreed or estimated fee - received amount`; it is not
   tied to the end date of a selected dashboard period.
 - Received cannot exceed the agreed or estimated fee.
-- Payment status includes Not Set, Pending, Partially Received, Received, and
-  Overdue as derived by the current payment rules.
-- Overdue warnings apply to both roles and use calendar days.
+- Payment progress is Not Set when neither fee is recorded, Pending when a
+  fee is recorded and nothing has been received, Partially Received when some
+  of the fee is received and a balance remains, or Fully Received when the
+  outstanding amount is zero.
+- Overdue is a separate flag for balances outstanding after the payment due
+  date in the tenant calendar. An overdue assignment retains its Pending or
+  Partially Received status and its badge adds “· Overdue”.
 - Completed tasks remain in payment tracking. Their payment popup exposes
   payment updates and an optional work note without opening the full task.
 - A Save action remains available when payment is still outstanding.
 - Close Request is enabled only when the task is Completed, payment status is
-  Received, and outstanding is exactly zero.
+  Fully Received, and outstanding is exactly zero.
+- Opening an active report form (`In Progress` or `On Hold`) from assignment
+  details requires at least an estimated or agreed fee (`Not Set` prompts the
+  writable CEO or assigned employee to save a fee before entering the report);
+  `Completed` and `Closed` View report links and read-only Monitor accounts
+  remain exempt.
 - Payment editing is disabled after a task is Closed or Cancelled.
 - The final downloadable artifact retained on closure is the latest generated
   DOCX for ordinary valuation work. Karur Vysya Bank retains the completed
@@ -328,15 +347,38 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   bars open the matching task filters with the dashboard’s period and report
   group. Institution Type uses the active institution directory. Legend links
   and existing workload and report-type drill-downs remain available.
-- CEO payment amounts and collection slices carry the institution, period and
-  report group into the task list. Payment received combines Partially Received
-  and Received. Outstanding combines Partially Received and Pending. These
-  links exclude Cancelled tasks and institutions outside the active directory.
+- The assignment list offers All payment states, Not Set, Pending, Partially
+  Received, Overdue, and Fully Received, plus a Payment collections group
+  for multi-state options matching the active role (`Partially Received +
+  Pending` auto-scoped to own assignments for employees; `Fee recorded
+  (Pending, Partial & Full)`, `Partially + Fully Received`, and `Partially
+  Received + Pending` for the CEO). Overdue excludes Cancelled tasks and finds
+  only non-cancelled unpaid or partial-paid tasks past their due date. Ordinary
+  assignment filters can include Cancelled history. Payment collection excludes
+  Cancelled tasks.
+- CEO dashboard payment links preserve the selected active institution scope,
+  period, and report filters. Payment received combines Partially Received and
+  Fully Received. Outstanding combines Partially Received and Pending,
+  including overdue balances. Income earned shows assignments with a recorded
+  fee at an active institution. The no-fee link shows Not Set within the same
+  dashboard scope. Multi-state filters stay reflected in both the Payment
+  dropdown and the active-filter banner above the list with a Clear filter
+  action. Employees can open the combined Outstanding filter for their own
+  assignments. Firm-wide collections, the combined Payment received filter,
+  and Income earned remain CEO-only.
   Collection slices also open a payment summary with the selected amount first,
   all three payment amounts, and separate assignment counts by payment status.
   The summary covers the full institution, period and report selection. The
-  bars apply their payment filters to the table and export. Total Earned
-  shows assignments with an agreed or estimated fee recorded.
+  bars apply their payment filters to the table and export. An overdue count
+  overlaps with Pending and Partially Received. Total Earned shows assignments
+  with an agreed or estimated fee recorded at an active institution.
+- On the first dashboard visit of the tenant calendar day, active writable
+  accounts with outstanding fees see a pending dues reminder. The CEO sees
+  all non-cancelled balances, including assignments at inactive institutions.
+  Employees see their own non-cancelled balances. Monitor accounts are
+  excluded. Open Payments, Check later, and Escape save that day's dismissal
+  per user in PostgreSQL. Open Payments takes the user to the matching
+  Outstanding collection, which includes overdue balances.
 - Institution drill-down retains report-type and task filters and includes a
   route back to the all-institutions view.
 - CEO financial views show earned, received, and outstanding totals for
@@ -961,7 +1003,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   additional pages loaded during that opening.
 - Only new events create notifications, in the same transaction as task history.
   Active recipients exclude the actor: assignment/transfer to the new assignee;
-  On Hold transitions to CEOs; payment changes, Completed and Closed to CEOs
+  On Hold transitions and employee reopen requests (`reopen_request`) to CEOs;
+  payment changes, Completed and Closed to CEOs
   and the current assignee; newly created Unassigned tasks to all active users.
   Repeated/no-op updates and ordinary work notes do not create notifications.
 - Notification polling runs only on visible pages, approximately every 30 seconds.

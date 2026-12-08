@@ -374,6 +374,25 @@ try:
     mon_cookies = {SESSION_COOKIE: mon_token, CSRF_COOKIE: csrf}
     csrf_headers = {"X-CSRF-Token": csrf}
 
+    # Dismissal is per account, durable, date-based, and requires session + CSRF.
+    prompt_endpoint = "/api/payment-prompt/dismiss"
+    ceo_cookies = {SESSION_COOKIE: ceo_token, CSRF_COOKIE: csrf}
+    assert client.post(prompt_endpoint, json={}).status_code == 401
+    assert client.post(prompt_endpoint, cookies=ceo_cookies, json={}).status_code == 403
+    assert client.post(prompt_endpoint, cookies=mon_cookies, headers=csrf_headers, json={}).status_code == 403
+    assert '"paymentPromptDismissedToday":false' in client.get("/", cookies=ceo_cookies).text
+    for _ in range(2):
+        assert client.post(prompt_endpoint, cookies=ceo_cookies, headers=csrf_headers, json={}).status_code == 200
+    assert auth_service.session_for_token(ceo_token)["payment_prompt_dismissed_date"] == tenant_today()
+    assert auth_service.session_for_token(mon_token)["payment_prompt_dismissed_date"] is None
+    assert '"paymentPromptDismissedToday":true' in client.get("/", cookies=ceo_cookies).text
+    assert '"paymentPromptDismissedToday":false' in client.get("/", cookies=mon_cookies).text
+    database.execute(
+        "UPDATE auth.users SET payment_prompt_dismissed_date = %s WHERE user_id = %s",
+        (tenant_today() - timedelta(days=1), ceo_login),
+    )
+    assert '"paymentPromptDismissedToday":false' in client.get("/", cookies=ceo_cookies).text
+
     # Read pages & APIs allowed
     assert client.get("/", cookies=mon_cookies).status_code == 200
     assert client.get("/tasks", cookies=mon_cookies).status_code == 200
@@ -446,6 +465,7 @@ try:
         (f"/api/tasks/{task_code}/close", {"note": "x", "version": v}),
         (f"/api/tasks/{task_code}/cancel", {"reason": "Custom", "note": "x", "version": v}),
         (f"/api/tasks/{task_code}/reopen", {"note": "x", "version": v}),
+        (f"/api/tasks/{task_code}/reopen-request", {"note": "x", "version": v}),
         (f"/api/tasks/{task_code}/draft", {"reportKey": "valuation-general", "schemaVersion": "1", "revision": 1, "payload": saved["payload"]}),
         ("/api/institutions", {"code": "MONQA", "name": "Test", "type": "Bank", "color": "#123456"}),
         (f"/api/institutions/CANARA/activation", {"active": False}),

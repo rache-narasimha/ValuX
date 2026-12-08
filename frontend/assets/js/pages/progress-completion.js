@@ -310,7 +310,7 @@
     const offline = state.preparationMethod === "offline";
     document.body.dataset.progressPreparation = offline ? "offline" : "online";
     element("preview-report").hidden = offline;
-    element("generate-docx").hidden = offline || Boolean(window.WorkflowAccess?.isReadOnly?.());
+    element("generate-docx").hidden = offline;
     window.dispatchEvent(new CustomEvent("sln:valuation-preparation-changed"));
   }
 
@@ -510,7 +510,7 @@
         element("preview-modal").hidden = false;
         previewId = result.preview_id;
         ReportData.setPreview({ id: result.preview_id, url: result.preview });
-        element("generate-docx").disabled = false;
+        element("generate-docx").disabled = Boolean(window.WorkflowAccess?.isReadOnly?.());
         element("status").textContent = "Preview ready";
       } else {
         if (!completeAndEmail) {
@@ -703,7 +703,7 @@
     const restoredPreview = ReportData.preview();
     if (restoredPreview?.id && state.photos.length && state.map) {
       previewId = restoredPreview.id;
-      element("generate-docx").disabled = false;
+      element("generate-docx").disabled = Boolean(window.WorkflowAccess?.isReadOnly?.());
       element("status").textContent = "Draft and latest preview restored";
     }
     element("practice-estimation-wrap").hidden = !practice;

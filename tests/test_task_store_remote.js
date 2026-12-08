@@ -22,7 +22,7 @@ const context = {
   console, Date, JSON, Math, structuredClone,
   CustomEvent: class CustomEvent { constructor(type) { this.type = type; } },
   window: {
-    __VALUX_AUTH_CONTEXT__: { user: { role: "father", name: "K. Sivaprasad" } },
+    __VALUX_AUTH_CONTEXT__: { user: { id: "racheshiva01", role: "father", name: "K. Sivaprasad" } },
     __VALUX_BUSINESS_CONTEXT__: { task: structuredClone(baseTask), linkedTask: null, employees: [], timeZone: "Asia/Kolkata" },
     dispatchEvent() {},
     BusinessApi: {
@@ -84,7 +84,8 @@ const store = context.window.TaskStore;
   assert.equal(reopened.latestDocx, null);
   assert.equal(reopened.reportGeneratedAt, null);
 
-  context.WorkflowAccess = context.window.WorkflowAccess = { currentRole: () => "father", visible: () => true };
+  let role = "father";
+  context.WorkflowAccess = context.window.WorkflowAccess = { currentRole: () => role, visible: () => true };
   context.window.InstitutionStore = { active: () => [{ code: "CANARA", type: "NBFC" }] };
   serverTask.payment = { estimated: 1000, agreed: 800, received: 400 };
   await store.refresh(baseTask.id);
@@ -94,13 +95,39 @@ const store = context.window.TaskStore;
   assert.equal(store.query({ institutionType: "Bank", institutionScope: "active" }).total, 0);
   serverTask.payment.dueDate = "2000-01-01";
   await store.refresh(baseTask.id);
+  assert.equal(store.get(baseTask.id).payment.status, "Partially Received");
+  assert.equal(store.get(baseTask.id).payment.overdue, true);
+  assert.equal(store.paymentStatusLabel(store.get(baseTask.id).payment), "Partially Received · Overdue");
+  for (const payment of ["Overdue", "Partially Received", store.PAYMENT_STATUS_PAIRS.received, store.PAYMENT_STATUS_PAIRS.pending, store.FEE_RECORDED]) {
+    assert.equal(store.query({ payment }).total, 1, payment);
+  }
+  role = "employee";
+  assert.throws(() => store.query({ payment: store.PAYMENT_STATUS_PAIRS.pending }), { status: 403 });
+  assert.equal(store.query({ payment: store.PAYMENT_STATUS_PAIRS.pending, assignedToMe: "1", assigneeId: "someone-else" }).total, 1);
+  for (const payment of [store.PAYMENT_STATUS_PAIRS.received, store.FEE_RECORDED]) {
+    assert.throws(() => store.query({ payment, assignedToMe: "1" }), { status: 403 });
+  }
+  role = "father";
+  serverTask.payment.received = 0;
+  await store.refresh(baseTask.id);
+  assert.equal(store.get(baseTask.id).payment.status, "Pending");
+  assert.equal(store.query({ payment: "Overdue" }).total, 1);
   assert.equal(store.query({ payment: store.PAYMENT_STATUS_PAIRS.received }).total, 0);
-  assert.equal(store.query({ payment: store.PAYMENT_STATUS_PAIRS.pending }).total, 0);
-  serverTask.payment.dueDate = null;
+  serverTask.payment.received = 800;
+  await store.refresh(baseTask.id);
+  assert.equal(store.query({ payment: "Fully Received" }).total, 1);
+  assert.equal(store.query({ payment: "Overdue" }).total, 0);
+  assert.equal(store.paymentSummary({ payment: { agreed: 0, estimated: 5000 } }).status, "Fully Received");
+  serverTask.payment.received = 0;
   serverTask.status = "Cancelled";
   await store.refresh(baseTask.id);
+  assert.equal(store.get(baseTask.id).payment.overdue, false);
+  assert.equal(store.paymentStatusLabel(store.get(baseTask.id).payment), "Pending");
+  assert.equal(store.query({ payment: "Overdue" }).total, 0);
+  assert.equal(store.query({ search: "overdue" }).total, 0);
   assert.equal(store.query({ payment: store.PAYMENT_STATUS_PAIRS.received }).total, 0);
   assert.equal(store.query({ payment: store.PAYMENT_STATUS_PAIRS.pending }).total, 0);
+  assert.equal(store.query({ payment: store.FEE_RECORDED }).total, 0);
 
   assert.ok(requests.some((request) => request.path === "/api/tasks"));
   assert.ok(requests.some((request) => request.path === `/api/tasks/${baseTask.id}`));

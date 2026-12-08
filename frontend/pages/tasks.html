@@ -25,7 +25,7 @@
         <div class="field"><label for="status-filter"><span class="app-inline-icon" data-app-icon="assignments" aria-hidden="true"></span>Status</label><select id="status-filter"><option value="">All statuses</option></select></div>
         <div class="field"><label for="assignee-filter"><span class="app-inline-icon" data-app-icon="user" aria-hidden="true"></span>Assigned to</label><select id="assignee-filter"><option value="">Everyone</option><option value="K. Sivaprasad">K. Sivaprasad</option><option value="Lavakumar">Lavakumar</option></select></div>
         <div class="field"><label for="hold-filter"><span class="app-inline-icon" data-app-icon="clock" aria-hidden="true"></span>On-hold reason</label><select id="hold-filter"><option value="">All reasons</option><option>Awaiting Documents</option><option>Scheduled Site Visit</option><option>Awaiting Review</option><option>Returned for Correction</option><option>Custom</option></select></div>
-        <div class="field"><label for="payment-filter"><span class="app-inline-icon" data-app-icon="payment" aria-hidden="true"></span>Payment</label><select id="payment-filter"><option value="">All payment states</option><option>Not Set</option><option>Pending</option><option>Partially Received</option><option>Overdue</option><option>Received</option></select></div>
+        <div class="field"><label for="payment-filter"><span class="app-inline-icon" data-app-icon="payment" aria-hidden="true"></span>Payment</label><select id="payment-filter"><option value="">All payment states</option><option>Not Set</option><option>Pending</option><option>Partially Received</option><option>Overdue</option><option>Fully Received</option></select></div>
       </form>
       <section class="work-card institution-drilldown" id="institution-drilldown" hidden>
         <div class="section-heading"><div><p class="eyebrow" id="institution-drilldown-label">Institution view</p><div class="institution-title-row"><span id="institution-monogram" class="institution-monogram"></span><div><h2 id="institution-drilldown-title"></h2><p id="institution-drilldown-subtitle"></p></div></div></div><button type="button" class="quiet-button" id="clear-institution">View all institutions →</button></div>
@@ -53,6 +53,10 @@
             </div>
             <button id="export-tasks" class="secondary compact-button export-icon-button" type="button" title="Export to Excel" aria-label="Export to Excel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg></button>
           </div>
+        </div>
+        <div id="active-payment-filter" class="active-payment-filter" hidden>
+          <span id="active-payment-filter-label" role="status"></span>
+          <button id="clear-payment-filter" class="secondary compact-button" type="button">Clear filter</button>
         </div>
         <div class="task-table-viewport"><div class="task-table-head" aria-hidden="true"><span>Task ID</span><span>Applicant / report type</span><span>Property</span><span>Assigned to</span><span>Due date</span><span>Status</span><span>Payment</span><span>Action</span></div>
         <div id="task-list" class="task-stack"></div></div>

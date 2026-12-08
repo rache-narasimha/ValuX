@@ -127,32 +127,120 @@
     const scopedEntries = entries.filter((entry) => !selectedFinanceInstitution
       || (institutionType ? entry.type === institutionType : entry.code === selectedFinanceInstitution));
     const summary = scopedEntries.reduce((total, entry) => ({earned: total.earned + entry.earned, received: total.received + entry.received, outstanding: total.outstanding + entry.outstanding}), {earned: 0, received: 0, outstanding: 0});
-    setText("income-earned", WorkflowUI.currency(summary.earned));
     ValuxUI.paintFinanceDetail(document.getElementById("institution-finance-detail"),
       selector.selectedOptions[0].textContent, InstitutionMetrics.periodLabel(selectedWorkloadPeriod, selectedWorkloadReference));
-    const financeFilters = { period: selectedWorkloadPeriod };
+    const financeFilters = { period: selectedWorkloadPeriod, institutionScope: "active" };
     if (selectedFinanceInstitution) financeFilters.institution = selectedFinanceInstitution;
-    if (institutionType) financeFilters.institutionScope = "active";
+    const financeLink = (view, payment) => buildQuery({ view, payment, ...financeFilters }, { assignmentScope: false });
+    const earnedLink = document.getElementById("income-earned");
+    earnedLink.textContent = WorkflowUI.currency(summary.earned);
+    earnedLink.href = financeLink("payment-earned", TaskStore.FEE_RECORDED);
+    earnedLink.setAttribute("aria-label", `Income earned: ${earnedLink.textContent}. View assignments with a recorded fee`);
     const paymentSegments = [
       { id: "income-received", view: "payment-received", label: "Payment received", value: summary.received, color: "#248c79", payment: TaskStore.PAYMENT_STATUS_PAIRS.received },
       { id: "income-outstanding", view: "payment-outstanding", label: "Outstanding", value: summary.outstanding, color: "#c5754f", payment: TaskStore.PAYMENT_STATUS_PAIRS.pending },
     ].map((entry) => {
       const amount = WorkflowUI.currency(entry.value);
-      const href = buildQuery({ ...financeFilters, payment: entry.payment }, { assignmentScope: false });
+      const href = financeLink(entry.view, entry.payment);
       const amountLink = document.getElementById(entry.id);
       amountLink.textContent = amount;
       amountLink.href = href;
       amountLink.setAttribute("aria-label", `${entry.label}: ${amount}. View ${entry.payment.split(",").join(" and ")} assignments`);
-      return { ...entry, amount, href: buildQuery({ ...financeFilters, view: entry.view, payment: entry.payment }, { assignmentScope: false }) };
+      return { ...entry, amount, href };
     });
     const collected = summary.outstanding ? Math.min(99.9, Math.round(summary.received / summary.earned * 1000) / 10) : 100;
     ValuxUI.paintPaymentChart(document.getElementById("payment-collection-chart"), paymentSegments, summary.earned,
       summary.earned ? `${collected}%` : "—", summary.earned ? "Collected" : "No fees recorded");
     const institutionCodes = new Set(scopedEntries.map((entry) => entry.code));
-    const scopedTasks = tasks.filter((task) => task.status !== "Cancelled" && (!selectedFinanceInstitution || institutionCodes.has(task.institutionCode))
+    const scopedTasks = tasks.filter((task) => task.status !== "Cancelled" && institutionCodes.has(task.institutionCode)
       && TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
     const notSet = scopedTasks.filter((task) => TaskStore.paymentSummary(task).basis == null).length;
-    setText("finance-summary-note", `Current payment position for assignments in this period.${notSet ? ` ${notSet} ${notSet === 1 ? "assignment has" : "assignments have"} no fee recorded.` : ""}`);
+    const note = document.getElementById("finance-summary-note");
+    note.textContent = "Current payment position for assignments in this period.";
+    if (notSet) {
+      const link = document.createElement("a");
+      link.href = financeLink("payment-earned", "Not Set");
+      link.textContent = `${notSet} ${notSet === 1 ? "assignment has" : "assignments have"} no fee recorded.`;
+      note.append(" ", link);
+    }
+  }
+
+  function showDailyPaymentPrompt(tasks) {
+    if (WorkflowAccess.isReadOnly() || window.__VALUX_AUTH_CONTEXT__.paymentPromptDismissedToday) return;
+    const employee = currentUser.role === "employee";
+    const dues = tasks.filter((task) => task.status !== "Cancelled"
+      && (!employee || (myAssigneeId && task.assigneeId === myAssigneeId)))
+      .map((task) => ({ task, payment: TaskStore.paymentSummary(task) }))
+      .filter(({ payment }) => payment.outstanding > 0);
+    if (!dues.length) return;
+
+    const count = dues.length;
+    const total = dues.reduce((sum, { payment }) => sum + payment.outstanding, 0);
+    const overdue = dues.filter(({ payment }) => payment.overdue).length;
+    const completed = dues.filter(({ task }) => task.status === "Completed").length;
+    setText("payment-dues-title", `Hello, ${currentUser.name}`);
+    setText("payment-dues-summary", `${count} ${count === 1 ? "assignment has" : "assignments have"} outstanding fees totaling ${WorkflowUI.currency(total)}.`);
+    setText("payment-dues-counts", `${overdue} overdue · ${completed} completed with a balance`);
+
+    const priority = ({ task, payment }) => 2 * Number(payment.overdue) + Number(task.status === "Completed");
+    dues.sort((left, right) => priority(right) - priority(left)
+      || (left.task.payment.dueDate || "9999").localeCompare(right.task.payment.dueDate || "9999")
+      || right.payment.outstanding - left.payment.outstanding);
+    const items = document.getElementById("payment-dues-items");
+    for (const { task, payment } of dues.slice(0, 5)) {
+      const item = document.createElement("li");
+      const details = document.createElement("span");
+      const amount = document.createElement("strong");
+      details.textContent = `${task.id} · ${task.customerName} · ${TaskStore.paymentStatusLabel(payment)}`;
+      amount.textContent = WorkflowUI.currency(payment.outstanding);
+      item.append(details, amount);
+      items.append(item);
+    }
+
+    const dialog = document.getElementById("payment-dues-dialog");
+    const open = document.getElementById("payment-dues-open");
+    const later = document.getElementById("payment-dues-later");
+    const errorMessage = document.getElementById("payment-dues-error");
+    let saving = false;
+    let dismissFailed = false;
+    function finishPrompt(openPayments) {
+      if (openPayments) {
+        const params = new URLSearchParams(employee ? { assignedToMe: "1" } : { view: "payment-outstanding" });
+        params.set("payment", TaskStore.PAYMENT_STATUS_PAIRS.pending);
+        window.location.assign(`/tasks?${params}`);
+      } else {
+        dialog.close();
+      }
+    }
+    async function dismiss(openPayments) {
+      if (saving) return;
+      saving = true;
+      open.disabled = later.disabled = true;
+      errorMessage.hidden = true;
+      try {
+        await BusinessApi.post("/api/payment-prompt/dismiss", {});
+        finishPrompt(openPayments);
+      } catch {
+        if (dismissFailed) {
+          finishPrompt(openPayments);
+          return;
+        }
+        dismissFailed = true;
+        errorMessage.textContent = "Could not save your dismissal for today. Retry, or choose an action again to continue.";
+        errorMessage.hidden = false;
+      } finally {
+        open.disabled = later.disabled = saving = false;
+        if (dialog.open && !errorMessage.hidden) (openPayments ? open : later).focus();
+      }
+    }
+    open.addEventListener("click", () => dismiss(true));
+    later.addEventListener("click", () => dismiss(false));
+    dialog.addEventListener("cancel", (event) => {
+      if (dismissFailed) return;
+      event.preventDefault();
+      dismiss(false);
+    });
+    dialog.showModal();
   }
 
   function renderDistribution(statusTasks, assignedTasks) {
@@ -368,10 +456,11 @@
   document.getElementById("recent-status-filter").addEventListener("change", render);
   window.addEventListener("sln:tasks-changed", render);
   window.addEventListener("sln:payment-updated", render);
-  TaskStore.loadAll(window.__VALUX_BUSINESS_CONTEXT__?.dashboardPage).then(() => {
+  TaskStore.loadAll(window.__VALUX_BUSINESS_CONTEXT__?.dashboardPage).then((tasks) => {
     const target = location.hash.slice(1);
     if (["dashboard-finance", "payment-dashboard-card", "recent-activity-card"].includes(target)) {
       document.getElementById(target).scrollIntoView();
     }
+    showDailyPaymentPrompt(tasks.filter(WorkflowAccess.visible));
   }).catch((error) => WorkflowUI.fatal(error.message || "Assignments could not be loaded."));
 })();

@@ -123,7 +123,7 @@
   line-height: 1.15;
   white-space: nowrap;
 }
-.payment-received { background: var(--green-soft); color: var(--green); }
+.payment-fully-received { background: var(--green-soft); color: var(--green); }
 .payment-partially-received { background: var(--amber-soft); color: var(--amber); }
 .payment-overdue { background: var(--red-soft); color: var(--red); }
 .payment-not-set { background: color-mix(in srgb, var(--surface) 75%, var(--line)); color: var(--muted); }
@@ -207,6 +207,29 @@
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 9px; }
 .dialog-actions button { border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 800; cursor: pointer; }
 .dialog-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.payment-dues-dialog { width: min(600px, calc(100% - 32px)); border: 1px solid var(--line); }
+.payment-dues-dialog::backdrop { background: rgb(5 35 47 / 55%); }
+#payment-dues-counts { font-weight: 700; }
+.payment-dues-items { padding: 0; list-style: none; margin: 12px 0 20px; }
+.payment-dues-items li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.payment-dues-items strong { white-space: nowrap; }
+#payment-dues-error { color: var(--red); }
+.active-payment-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--peach-soft);
+  color: var(--ink);
+  font-size: .84rem;
+  font-weight: 700;
+}
+.active-payment-filter[hidden] { display: none; }
 body.modal-open { overflow: hidden; }
 .practice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .practice-card { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: start; }
@@ -267,6 +290,7 @@ body.modal-open { overflow: hidden; }
   .section-tools,
   .dialog-actions,
   .report-completion-heading { display: grid; }
+  .dialog-actions { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
   .practice-card { grid-template-columns: 1fr; }
   .practice-card .button-link,
   .practice-card > .soft-badge { grid-column: auto; }

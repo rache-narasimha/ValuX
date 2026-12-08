@@ -261,4 +261,13 @@ assert.match(newTaskPageSource, /id="clear-linked-estimation"/, "Optional valuat
 const generalValuationController = fs.readFileSync(path.join(root, "frontend", "assets", "js", "pages", "general.js"), "utf8");
 assert.match(generalValuationController, /referenceEstimateSeed[\s\S]*"property\.status":\s*"under_construction"/, "General valuation must pre-populate Under Construction defaults when created with a reference estimate");
 
+assert.match(tasksPage, /id="active-payment-filter"[\s\S]*class="task-table-viewport"/, "Active collection filter banner must appear above the task table viewport");
+assert.match(taskListSource, /collectionGroup\.label = "Payment collections"/, "Payment filter must present a role-scoped Payment collections group");
+const taskDetailPage = fs.readFileSync(path.join(root, "frontend", "pages", "task.html"), "utf8");
+const taskDetailSource = fs.readFileSync(path.join(root, "frontend", "assets", "js", "pages", "task-detail.js"), "utf8");
+assert.match(taskDetailPage, /id="payment-setup-modal"/, "Task workspace must include the fee setup prompt modal before opening active reports");
+assert.match(taskDetailSource, /function requiresPaymentBeforeReport\(/, "Task workspace must gate active Open report navigation when payment is Not Set");
+assert.match(taskDetailPage, /id="reopen-request-modal"/, "Task workspace must include the employee CEO-reopen request modal");
+assert.match(taskDetailSource, /requestReopen/, "Task workspace must allow employees past 3 working days to request CEO reopen");
+
 console.log("PASS: frontend pages, controllers, IDs, and local assets are consistent");

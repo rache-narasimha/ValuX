@@ -15,6 +15,8 @@
   const holdModal = element("hold-modal");
   const cancelModal = element("cancel-modal");
   const reopenModal = element("reopen-modal");
+  const reopenRequestModal = element("reopen-request-modal");
+  const paymentSetupModal = element("payment-setup-modal");
 
   // Initial task lookup and common dialog/error helpers.
   function showMissingTask(title, message) {
@@ -59,10 +61,50 @@
   function clearActionNote() {
     workNote.value = "";
     actionError.hidden = true;
+    element("action-feedback").hidden = true;
   }
 
   function paymentSummary() {
     return TaskStore.paymentSummary(task);
+  }
+
+  function requiresPaymentBeforeReport() {
+    const report = TaskStore.REPORTS[task?.reportKey];
+    return Boolean(
+      task
+      && !WorkflowAccess.isReadOnly()
+      && ["In Progress", "On Hold"].includes(task.status)
+      && report?.route
+      && WorkflowAccess.can("openReport", task)
+      && paymentSummary().basis === null
+    );
+  }
+
+  function refreshPaymentSetupPreview() {
+    const summary = TaskStore.paymentSummary({
+      ...task,
+      payment: {
+        ...task.payment,
+        estimated: element("setup-estimated-fee").value,
+        agreed: element("setup-agreed-fee").value,
+        received: element("setup-received-fee").value,
+        dueDate: element("setup-payment-due-date").value,
+      },
+    });
+    element("setup-outstanding-fee").textContent = summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding);
+    element("setup-payment-status").textContent = TaskStore.paymentStatusLabel(summary);
+    element("setup-payment-status").className = `payment-badge ${WorkflowUI.paymentClass(summary.overdue ? "Overdue" : summary.status)}`;
+  }
+
+  function openPaymentSetupModal() {
+    element("setup-estimated-fee").value = task.payment.estimated ?? "";
+    element("setup-agreed-fee").value = task.payment.agreed ?? "";
+    element("setup-received-fee").value = task.payment.received ?? "";
+    element("setup-payment-due-date").value = task.payment.dueDate || "";
+    element("payment-setup-error").hidden = true;
+    refreshPaymentSetupPreview();
+    openModal(paymentSetupModal);
+    element("setup-estimated-fee").focus();
   }
 
   function assignmentAccess() {
@@ -109,10 +151,17 @@
     element("hold-task-button").hidden = !canChange || task.status !== "In Progress";
     element("resume-task-button").hidden = !canChange || task.status !== "On Hold";
     const reopen = element("reopen-task-button");
+    const canDirectReopen = WorkflowAccess.can("reopenTask", task);
+    const canRequestReopen = WorkflowAccess.can("requestReopen", task);
     const fatherTerminalView = WorkflowAccess.currentRole() === "father" && !WorkflowAccess.isReadOnly() && ["Completed", "Closed"].includes(task.status);
-    reopen.hidden = !fatherTerminalView;
-    reopen.disabled = fatherTerminalView && !WorkflowAccess.can("reopenTask", task);
-    reopen.title = reopen.disabled ? `The ${TaskStore.REOPEN_WINDOW_DAYS}-day reopening window has expired.` : "";
+    const employeeCompletedView = WorkflowAccess.currentRole() === "employee" && !WorkflowAccess.isReadOnly() && (canDirectReopen || canRequestReopen);
+    reopen.hidden = !(fatherTerminalView || employeeCompletedView);
+    reopen.disabled = fatherTerminalView ? !canDirectReopen : !(canDirectReopen || canRequestReopen);
+    reopen.title = reopen.disabled
+      ? `The ${TaskStore.REOPEN_WINDOW_DAYS}-day reopening window has expired.`
+      : canRequestReopen
+        ? `The ${TaskStore.EMPLOYEE_REOPEN_WORKING_DAYS}-working-day reopen window has ended. Click to request CEO (K. Sivaprasad) to reopen.`
+        : "";
   }
 
   function configureReportLink() {
@@ -144,7 +193,7 @@
     const summary = paymentSummary();
     const hideClose = closed || WorkflowAccess.isReadOnly();
     closeButton.hidden = hideClose;
-    closeButton.disabled = !WorkflowAccess.can("closeTask", task) || summary.status !== "Received" || summary.outstanding !== 0;
+    closeButton.disabled = !WorkflowAccess.can("closeTask", task) || summary.status !== "Fully Received" || summary.outstanding !== 0;
     const reason = task.status !== "Completed"
       ? "Complete the report task to enable closing."
       : summary.outstanding === null
@@ -195,6 +244,8 @@
         : `No completed ${artifactLabel} is currently available for download.`;
     }
     const deadline = TaskStore.reopenDeadline(task);
+    const user = WorkflowAccess.currentUser();
+    const ownsTask = Boolean(task.assignee && task.assignee === user.name);
     element("reopen-deadline").textContent = WorkflowAccess.isReadOnly()
       ? ""
       : WorkflowAccess.currentRole() === "father"
@@ -205,7 +256,15 @@
           : TaskStore.canReopen(task)
             ? `Reopening is available through ${WorkflowUI.date(deadline)}.`
             : `The reopening window ended on ${WorkflowUI.date(deadline)}.`
-      : "Only the CEO can reopen a completed or closed task.";
+      : task.status === "Closed"
+        ? "Only the CEO can reopen a closed task."
+        : !ownsTask
+          ? "Only the assigned employee within 3 working days or the CEO can reopen this completed task."
+          : !deadline
+            ? "The completion date is unavailable."
+            : TaskStore.canReopen(task)
+              ? `Self-reopen is available through ${WorkflowUI.date(deadline)} (${TaskStore.EMPLOYEE_REOPEN_WORKING_DAYS} working days, Mon–Sat).`
+              : `Your ${TaskStore.EMPLOYEE_REOPEN_WORKING_DAYS}-working-day reopen window ended on ${WorkflowUI.date(deadline)}. Request CEO (K. Sivaprasad) to reopen.`;
   }
 
   function renderRevaluationLinks() {
@@ -276,7 +335,8 @@
     element("payment-due-date").value = task.payment.dueDate || "";
     const summary = paymentSummary();
     element("outstanding-fee").textContent = summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding);
-    element("payment-status").textContent = summary.status;
+    element("payment-status").textContent = TaskStore.paymentStatusLabel(summary);
+    element("payment-status").className = `payment-badge ${WorkflowUI.paymentClass(summary.overdue ? "Overdue" : summary.status)}`;
     element("payment-warning").hidden = !summary.outsideStandard;
     element("payment-warning").textContent = summary.outsideStandard ? "This payment due date is beyond the standard seven-day period after completion." : "";
     ValuxUI.paintActivity(element("activity-list"), task.activity);
@@ -291,7 +351,58 @@
   }
 
   element("open-report").addEventListener("click", (event) => {
-    if (event.currentTarget.getAttribute("aria-disabled") === "true") event.preventDefault();
+    if (event.currentTarget.getAttribute("aria-disabled") === "true") {
+      event.preventDefault();
+      return;
+    }
+    if (requiresPaymentBeforeReport()) {
+      event.preventDefault();
+      openPaymentSetupModal();
+    }
+  });
+
+  document.querySelectorAll("[data-close-payment-setup]").forEach((button) => button.addEventListener("click", () => closeModal(paymentSetupModal)));
+  paymentSetupModal.addEventListener("click", (event) => {
+    if (event.target === paymentSetupModal) closeModal(paymentSetupModal);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!paymentSetupModal.hidden) closeModal(paymentSetupModal);
+    if (!reopenRequestModal.hidden) closeModal(reopenRequestModal);
+  });
+  ["setup-estimated-fee", "setup-agreed-fee", "setup-received-fee", "setup-payment-due-date"].forEach((id) => {
+    element(id).addEventListener("input", refreshPaymentSetupPreview);
+  });
+  element("payment-setup-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submitButton = element("payment-setup-submit");
+    const estimated = element("setup-estimated-fee").value;
+    const agreed = element("setup-agreed-fee").value;
+    const received = element("setup-received-fee").value;
+    const dueDate = element("setup-payment-due-date").value;
+    if (!String(estimated).trim() && !String(agreed).trim()) {
+      showModalError("payment-setup-error", "Enter at least an estimated fee or an agreed fee before opening the report.");
+      element("setup-estimated-fee").focus();
+      return;
+    }
+    const preview = TaskStore.paymentSummary({ ...task, payment: { ...task.payment, estimated, agreed, received, dueDate } });
+    if (preview.basis === null) {
+      showModalError("payment-setup-error", "Enter a valid non-negative estimated or agreed fee before opening the report.");
+      element("setup-estimated-fee").focus();
+      return;
+    }
+    submitButton.disabled = true;
+    element("payment-setup-error").hidden = true;
+    try {
+      await TaskStore.updatePayment(taskId, { estimated, agreed, received, dueDate });
+      closeModal(paymentSetupModal);
+      render();
+      window.location.assign(element("open-report").href);
+    } catch (error) {
+      showModalError("payment-setup-error", error);
+    } finally {
+      submitButton.disabled = false;
+    }
   });
 
   element("note-form").addEventListener("submit", async (event) => {
@@ -376,10 +487,22 @@
   });
 
   element("reopen-task-button").addEventListener("click", () => {
-    if (!WorkflowAccess.can("reopenTask", task)) return;
-    element("reopen-work-note").value = "";
-    element("reopen-error").hidden = true;
-    openModal(reopenModal);
+    if (WorkflowAccess.can("reopenTask", task)) {
+      element("reopen-work-note").value = "";
+      element("reopen-error").hidden = true;
+      openModal(reopenModal);
+      return;
+    }
+    if (WorkflowAccess.can("requestReopen", task)) {
+      const deadline = TaskStore.reopenDeadline(task);
+      element("reopen-request-help").textContent = deadline
+        ? `Your ${TaskStore.EMPLOYEE_REOPEN_WORKING_DAYS}-working-day employee reopen window ended on ${WorkflowUI.date(deadline)}. Send a request to K. Sivaprasad (CEO) explaining why this completed task must be reopened.`
+        : `Your ${TaskStore.EMPLOYEE_REOPEN_WORKING_DAYS}-working-day employee reopen window has ended. Send a request to K. Sivaprasad (CEO) explaining why this completed task must be reopened.`;
+      element("reopen-request-note").value = "";
+      element("reopen-request-error").hidden = true;
+      openModal(reopenRequestModal);
+      element("reopen-request-note").focus();
+    }
   });
   document.querySelectorAll("[data-close-reopen]").forEach((button) => button.addEventListener("click", () => closeModal(reopenModal)));
   element("reopen-form").addEventListener("submit", async (event) => {
@@ -389,6 +512,27 @@
       closeModal(reopenModal);
       render();
     } catch (error) { showModalError("reopen-error", error); }
+  });
+  document.querySelectorAll("[data-close-reopen-request]").forEach((button) => button.addEventListener("click", () => closeModal(reopenRequestModal)));
+  reopenRequestModal.addEventListener("click", (event) => {
+    if (event.target === reopenRequestModal) closeModal(reopenRequestModal);
+  });
+  element("reopen-request-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = element("reopen-request-submit");
+    submit.disabled = true;
+    try {
+      await TaskStore.requestReopen(taskId, element("reopen-request-note").value);
+      closeModal(reopenRequestModal);
+      render();
+      element("action-error").hidden = true;
+      element("action-feedback").textContent = "Reopen request sent to CEO (K. Sivaprasad).";
+      element("action-feedback").hidden = false;
+    } catch (error) {
+      showModalError("reopen-request-error", error);
+    } finally {
+      submit.disabled = false;
+    }
   });
 
   render();

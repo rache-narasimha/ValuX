@@ -233,8 +233,8 @@
     wrapper.append(anchorButton, toggle, menu);
 
     function syncVisibilityAndState() {
-      wrapper.hidden = Boolean(anchorButton.hidden);
-      toggle.disabled = Boolean(anchorButton.disabled);
+      wrapper.toggleAttribute("hidden", anchorButton.hidden);
+      toggle.toggleAttribute("disabled", anchorButton.disabled);
       const emailAllowed = typeof options.canCompleteAndEmail === "function" ? Boolean(options.canCompleteAndEmail()) : false;
       divider.hidden = !emailAllowed;
       itemEmailOriginal.hidden = !emailAllowed;

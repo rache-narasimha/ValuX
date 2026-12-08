@@ -15,7 +15,7 @@ def record(database, task_id, activity_id, actor_id, event):
     recipients = database.execute(
         "SELECT id FROM auth.users WHERE status = 'active' AND id <> %s AND "
         "(%s = 'unassigned' OR (%s IN ('assigned', 'ceo_edit') AND id = %s) OR "
-        "(%s = 'hold' AND role = 'father') OR "
+        "(%s IN ('hold', 'reopen_request') AND role = 'father') OR "
         "(%s IN ('payment', 'completed', 'closed') AND (role = 'father' OR id = %s)))",
         (actor_id, event, event, assignee, event, event, assignee),
     ).fetchall()

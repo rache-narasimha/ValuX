@@ -104,7 +104,7 @@
             <div class="analysis-heading"><div class="finance-heading-copy"><h2 id="dashboard-finance-heading">Income &amp; Payments</h2><div id="institution-finance-detail" class="finance-selection-caption"></div></div><label class="institution-summary-select" for="finance-institution-select"><span>Institution</span><select id="finance-institution-select"></select></label></div>
             <div class="finance-summary-content">
               <div class="finance-strip" aria-label="Selected institution payment summary">
-                <article><span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v12c0 4 16 4 16 0V5M4 11c0 4 16 4 16 0"/></svg></span><span>Income earned</span><strong id="income-earned">₹0</strong><small>Agreed / estimated fee</small></article>
+                <article><span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v12c0 4 16 4 16 0V5M4 11c0 4 16 4 16 0"/></svg></span><span>Income earned</span><strong><a id="income-earned" class="finance-amount-link">₹0</a></strong><small>Agreed / estimated fee</small></article>
                 <article><span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></span><span>Payment received</span><strong><a id="income-received" class="finance-amount-link">₹0</a></strong><small>Recorded receipts</small></article>
                 <article><span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></svg></span><span>Outstanding</span><strong><a id="income-outstanding" class="finance-amount-link">₹0</a></strong><small>Pending collection</small></article>
               </div>
@@ -130,6 +130,16 @@
         </section>
       </main>
     </div>
+    <dialog class="workflow-dialog payment-dues-dialog" id="payment-dues-dialog" aria-labelledby="payment-dues-title" aria-describedby="payment-dues-summary">
+      <div class="dialog-heading"><div><h2 id="payment-dues-title">Pending dues</h2><p id="payment-dues-summary"></p></div></div>
+      <p id="payment-dues-counts"></p>
+      <ul id="payment-dues-items" class="payment-dues-items" aria-label="Priority outstanding assignments"></ul>
+      <p id="payment-dues-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="payment-dues-later" class="secondary" autofocus>Check later — proceed to dashboard</button>
+        <button type="button" id="payment-dues-open" class="primary">Open Payments</button>
+      </div>
+    </dialog>
     <script src="/assets/js/components/report-calculator.js"></script>
     <script src="/assets/js/core/numeric-entry.js"></script>
     <script src="/assets/js/core/business-api.js"></script>

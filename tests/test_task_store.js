@@ -66,9 +66,17 @@ const store = context.window.TaskStore;
   assert.equal(store.query({ institutionType: "Bank" }).total, 1);
   assert.equal(store.query({ institutionType: "NBFC" }).total, 0);
   assert.equal(store.canReopen({ ...task, status: "Completed" }, new Date("2030-01-01T12:00:00Z")), true);
+  assert.equal(context.ValuxTime.addWorkingDays("2026-10-30", 3), "2026-11-03");
+  const empCompletedFri = { ...task, assignee: "Lavakumar", status: "Completed", completedAt: "2026-10-30T10:00:00Z" };
+  assert.equal(store.reopenDeadline(empCompletedFri, "employee"), "2026-11-03");
+  assert.equal(store.canReopen(empCompletedFri, new Date("2026-11-03T12:00:00Z"), "employee"), true);
+  assert.equal(store.canReopen(empCompletedFri, new Date("2026-11-04T12:00:00Z"), "employee"), false);
+  assert.equal(store.canReopen({ ...empCompletedFri, status: "Closed", closedAt: "2026-10-30T10:00:00Z" }, new Date("2026-10-30T12:00:00Z"), "employee"), false);
   const closed = { ...task, status: "Closed", closedAt: "2026-10-29T12:00:00Z" };
   assert.equal(store.canReopen(closed, new Date("2026-11-13T12:00:00Z")), true);
   assert.equal(store.canReopen(closed, new Date("2026-11-14T12:00:00Z")), false);
+  await store.requestReopen(task.id, "Need correction after 3 working days");
+  assert.ok(requests.some((entry) => entry.path === `/api/tasks/${task.id}/reopen-request` && entry.body?.note === "Need correction after 3 working days"));
   const historicalPdf = { url: "/historical.pdf", artifactType: "valuation_pdf" };
   assert.equal(store.latestArtifact({
     reportGroup: "valuation", institutionCode: "KVB", retrospectiveReady: true,

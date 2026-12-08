@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -32,3 +32,14 @@ def tenant_date(value: date | datetime) -> date:
     if isinstance(value, datetime):
         return tenant_now(value).date()
     return value
+
+
+def add_working_days(value: date | datetime, days: int) -> date:
+    """Advance calendar dates across Mon-Sat working days (Sundays excluded)."""
+    current = tenant_date(value)
+    remaining = max(0, int(days))
+    while remaining > 0:
+        current += timedelta(days=1)
+        if current.isoweekday() != 7:
+            remaining -= 1
+    return current

@@ -193,12 +193,14 @@ try:
     ]
     assert sorted(child_events) == ["cancelled", "created"]
 
+    expect_error(lambda: service.close(valuation["id"], {"version": valuation["version"]}, employee), "invalid_transition")
     valuation = service.update_payment(
         valuation["id"],
         {"version": valuation["version"], "estimated": 5000, "agreed": 4500, "received": 4500, "dueDate": today.isoformat()},
         employee,
     )
-    assert valuation["payment"]["status"] == "Received"
+    assert valuation["payment"]["status"] == "Fully Received"
+    assert valuation["payment"]["outstanding"] == 0 and not valuation["payment"]["overdue"]
     partial = service.update_payment(
         similar_valuation["id"],
         {"version": similar_valuation["version"], "estimated": 5000, "agreed": 4000, "received": 2000},
@@ -232,19 +234,51 @@ try:
          "dueDate": (today - timedelta(days=1)).isoformat()},
         father,
     )
-    assert overdue["payment"]["status"] == "Overdue"
+    assert overdue["payment"]["status"] == "Partially Received" and overdue["payment"]["overdue"]
+    unpaid = service.create_task(payload("valuation-general", f"Overdue unpaid {suffix}", employee["display_name"]), father)
+    unpaid = service.update_payment(
+        unpaid["id"], {"version": unpaid["version"], "estimated": 5000, "received": 0,
+                       "dueDate": (today - timedelta(days=1)).isoformat()}, employee,
+    )
+    assert unpaid["payment"]["status"] == "Pending" and unpaid["payment"]["overdue"]
+    past_cancelled = service.create_task(payload("valuation-general", f"Cancelled unpaid {suffix}"), father)
+    past_cancelled = service.update_payment(
+        past_cancelled["id"], {"version": past_cancelled["version"], "estimated": 900, "received": 0,
+                               "dueDate": (today - timedelta(days=1)).isoformat()}, father,
+    )
+    past_cancelled = service.cancel(past_cancelled["id"], {"version": past_cancelled["version"], "reason": "Created by Mistake"}, father)
+    options = {
+        "search": suffix, "group": "valuation", "period": "daily",
+        "periodReference": today.isoformat(), "paymentScope": "active",
+    }
+    received_ids = {valuation["id"], partial["id"], overdue["id"]}
+    outstanding_ids = {partial["id"], pending["id"], overdue["id"], unpaid["id"]}
     for payment_filter, expected in [
-        ("Partially Received,Received", {valuation["id"], partial["id"]}),
-        ("Partially Received,Pending", {partial["id"], pending["id"]}),
+        ("Fully Received", {valuation["id"]}),
+        (service.PAYMENT_RECEIVED, received_ids),
+        (service.PAYMENT_OUTSTANDING, outstanding_ids),
+        (service.PAYMENT_FEE_RECORDED, outstanding_ids | {valuation["id"]}),
+        ("Pending", {pending["id"], unpaid["id"]}),
+        ("Partially Received", {partial["id"], overdue["id"]}),
+        ("Overdue", {overdue["id"], unpaid["id"]}),
     ]:
-        options = {
-            "search": suffix, "group": "valuation", "period": "daily",
-            "periodReference": today.isoformat(), "payment": payment_filter,
-        }
-        results = service.list_tasks(options, father)
+        results = service.list_tasks({**options, "payment": payment_filter}, father)
         assert {item["id"] for item in results["items"]} == expected
         assert results["total"] == len(expected)
-        expect_error(lambda: service.list_tasks(options, employee), "forbidden")
+    for payment_filter in (service.PAYMENT_RECEIVED, service.PAYMENT_OUTSTANDING, service.PAYMENT_FEE_RECORDED):
+        error = expect_error(lambda: service.list_tasks({**options, "payment": payment_filter}, employee), "forbidden")
+        assert error.status == 403
+    for payment_filter in (service.PAYMENT_RECEIVED, service.PAYMENT_FEE_RECORDED):
+        expect_error(lambda: service.list_tasks({**options, "payment": payment_filter, "assignedToMe": "1"}, employee), "forbidden")
+    employee_dues = service.list_tasks({"payment": service.PAYMENT_OUTSTANDING, "assignedToMe": "1", "search": suffix}, employee)
+    assert {item["id"] for item in employee_dues["items"]} == {unpaid["id"]}
+    all_dues = service.list_tasks({"payment": service.PAYMENT_OUTSTANDING, "search": suffix}, father)
+    assert {item["id"] for item in all_dues["items"]} == outstanding_ids | {inactive_payment["id"]}
+    assert service.list_tasks({**options, "search": past_cancelled["id"], "payment": "Overdue"}, father)["total"] == 0
+    assert service.list_tasks({"search": past_cancelled["id"], "payment": "Overdue"}, father)["total"] == 0
+    assert not past_cancelled["payment"]["overdue"]
+    assert service.list_tasks({"search": child["id"], "payment": "Not Set", "paymentScope": "active"}, father)["total"] == 0
+    assert service.list_tasks({"search": child["id"], "payment": "Not Set"}, father)["total"] == 1
     valuation = service.close(valuation["id"], {"version": valuation["version"], "note": "Settled."}, employee)
     assert valuation["status"] == "Closed"
 
@@ -294,6 +328,66 @@ try:
     assert report_service.artifact_file(original_code, original_file, father)["path"].is_file()
     assert valuation["status"] == "In Progress"
     assert valuation["reportGeneratedAt"] is None
+
+    # Employee can reopen their own Completed task within 3 Mon-Sat working days,
+    # must request the CEO afterwards, and cannot reopen Closed or another user's tasks.
+    from datetime import date as calendar_date
+    from backend.app.business_time import add_working_days
+    assert add_working_days(calendar_date(2026, 12, 4), 3) == calendar_date(2026, 12, 8)  # Fri -> Mon/Tue (Sun skipped)
+    emp_task = service.create_task(payload("valuation-general", f"Employee reopen {suffix}", employee["display_name"]), father)
+    emp_draft = report_service.save_draft(
+        emp_task["id"], {"reportKey": "valuation-general", "schemaVersion": "3", "revision": 0, "payload": {"values": {"test": suffix}}}, employee,
+    )
+    emp_task = report_service.register_artifact(
+        emp_task["id"], employee, content=b"emp valuation", filename="emp.docx",
+        artifact_type="valuation_docx", source="generated", payload=emp_draft["payload"],
+    )["task"]
+    emp_task = service.complete(emp_task["id"], {"version": emp_task["version"], "note": "Completed by employee."}, employee)
+    expect_error(lambda: service.request_reopen(emp_task["id"], {"version": emp_task["version"], "note": "Still open"}, employee), "reopen_still_allowed")
+    emp_task = service.reopen(emp_task["id"], {"version": emp_task["version"], "note": "Fix measurement within 3 working days."}, employee)
+    assert emp_task["status"] == "In Progress"
+    emp_draft2 = report_service.save_draft(
+        emp_task["id"], {"reportKey": "valuation-general", "schemaVersion": "3", "revision": emp_draft["revision"], "payload": {"values": {"test": f"{suffix}-2"}}}, employee,
+    )
+    emp_task = report_service.register_artifact(
+        emp_task["id"], employee, content=b"emp valuation 2", filename="emp2.docx",
+        artifact_type="valuation_docx", source="generated", payload=emp_draft2["payload"],
+    )["task"]
+    emp_task = service.complete(emp_task["id"], {"version": emp_task["version"], "note": "Re-completed."}, employee)
+    database.execute("UPDATE app.tasks SET completed_at = %s WHERE id = %s",
+                     (datetime.combine(today - timedelta(days=5), time(12), UTC), uuid.UUID(emp_task["internalId"])))
+    expect_error(lambda: service.reopen(emp_task["id"], {"version": emp_task["version"], "note": "Too late for self reopen"}, employee), "reopen_expired")
+    expect_error(lambda: service.request_reopen(emp_task["id"], {"version": emp_task["version"], "note": ""}, employee), "invalid_request")
+    emp_task = service.request_reopen(emp_task["id"], {"version": emp_task["version"], "note": "Client updated boundary dimension."}, employee)
+    assert emp_task["status"] == "Completed"
+    ceo_notifs = database.execute("SELECT event_type FROM app.notifications WHERE task_id = %s AND recipient_user_id = %s", (uuid.UUID(emp_task["internalId"]), father_id)).fetchall()
+    assert any(row["event_type"] == "reopen_request" for row in ceo_notifs)
+    emp_task = service.reopen(emp_task["id"], {"version": emp_task["version"], "note": "CEO approved reopen request."}, father)
+    assert emp_task["status"] == "In Progress"
+    emp_draft3 = report_service.save_draft(
+        emp_task["id"], {"reportKey": "valuation-general", "schemaVersion": "3", "revision": emp_draft2["revision"], "payload": {"values": {"test": f"{suffix}-3"}}}, employee,
+    )
+    emp_task = report_service.register_artifact(
+        emp_task["id"], employee, content=b"emp valuation 3", filename="emp3.docx",
+        artifact_type="valuation_docx", source="generated", payload=emp_draft3["payload"],
+    )["task"]
+    emp_task = service.complete(emp_task["id"], {"version": emp_task["version"], "note": "Completed before settle."}, employee)
+    emp_task = service.update_payment(emp_task["id"], {"version": emp_task["version"], "estimated": 2000, "agreed": 2000, "received": 2000}, father)
+    emp_task = service.close(emp_task["id"], {"version": emp_task["version"], "note": "Closed."}, father)
+    expect_error(lambda: service.reopen(emp_task["id"], {"version": emp_task["version"], "note": "Closed task"}, employee), "forbidden")
+    expect_error(lambda: service.request_reopen(emp_task["id"], {"version": emp_task["version"], "note": "Closed task"}, employee), "invalid_transition")
+    father_completed = service.create_task(payload("valuation-general", f"Father completed {suffix}", father["display_name"]), father)
+    father_draft = report_service.save_draft(
+        father_completed["id"], {"reportKey": "valuation-general", "schemaVersion": "3", "revision": 0, "payload": {"values": {"test": f"{suffix}-f"}}}, father,
+    )
+    father_completed = report_service.register_artifact(
+        father_completed["id"], father, content=b"father valuation", filename="father.docx",
+        artifact_type="valuation_docx", source="generated", payload=father_draft["payload"],
+    )["task"]
+    father_completed = service.complete(father_completed["id"], {"version": father_completed["version"], "note": "Father completed."}, father)
+    expect_error(lambda: service.reopen(father_completed["id"], {"version": father_completed["version"], "note": "Other user"}, employee), "forbidden")
+    expect_error(lambda: service.request_reopen(father_completed["id"], {"version": father_completed["version"], "note": "Other user"}, employee), "forbidden")
+    stored_keys.extend(row["storage_key"] for row in database.execute("SELECT storage_key FROM app.stored_files WHERE created_by_user_id IN (%s, %s)", (father_id, employee_id)).fetchall())
 
     estimation = service.create_task(payload("estimation", f"Estimate {suffix}"), father)
     estimation_state = {

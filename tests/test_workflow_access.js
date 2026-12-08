@@ -10,13 +10,13 @@ const source = fs.readFileSync(
   "utf8",
 );
 
-function accessFor(user) {
+function accessFor(user, store = null) {
   const document = {
     readyState: "complete",
     body: { dataset: {} },
     querySelectorAll() { return []; },
   };
-  const window = { __VALUX_AUTH_CONTEXT__: { user }, document };
+  const window = { __VALUX_AUTH_CONTEXT__: { user }, document, ...(store ? { TaskStore: store } : {}) };
   const context = { window, document, console };
   vm.runInNewContext(source, context);
   return window.WorkflowAccess;
@@ -93,6 +93,28 @@ assert.equal(monitor.can("completeTask", assigned), false);
 assert.equal(monitor.can("closeTask", completed), false);
 assert.equal(monitor.can("cancelTask", assigned), false);
 assert.equal(monitor.can("reopenTask", closed), false);
+assert.equal(monitor.can("requestReopen", completed), false);
 assert.equal(monitor.can("downloadFinalReport", closed), false);
+
+const reopenStore = {
+  finalArtifact: () => null,
+  canReopen(task, _ref, role) {
+    if (role === "employee") return task.status === "Completed" && !task.expiredForEmployee;
+    return task.status === "Completed" || (task.status === "Closed" && !task.expiredForCeo);
+  },
+};
+const empWithStore = accessFor({
+  role: "employee", name: "Lavakumar", userId: "lavk0401",
+  initials: "L", roleLabel: "Employee", email: "employee@valux.test",
+}, reopenStore);
+const empExpired = { ...completed, expiredForEmployee: true };
+assert.equal(empWithStore.can("reopenTask", completed), true);
+assert.equal(empWithStore.can("requestReopen", completed), false);
+assert.equal(empWithStore.can("reopenTask", empExpired), false);
+assert.equal(empWithStore.can("requestReopen", empExpired), true);
+assert.equal(empWithStore.can("reopenTask", closed), false);
+assert.equal(empWithStore.can("requestReopen", closed), false);
+assert.equal(empWithStore.can("reopenTask", { ...completed, assignee: "K. Sivaprasad" }), false);
+assert.equal(empWithStore.can("requestReopen", { ...empExpired, assignee: "K. Sivaprasad" }), false);
 
 console.log("PASS: CEO, Monitor, and employee workflow permissions remain distinct");

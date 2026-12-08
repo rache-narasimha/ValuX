@@ -229,7 +229,7 @@ def session_for_token(raw_token: str | None, refresh: bool = True):
     token = security.token_hash(raw_token)
     columns = """
         s.*, u.user_id AS login_id, u.display_name, u.role, u.read_only, u.status,
-        u.email, u.email_verified_at, u.profile_photo_updated_at,
+        u.email, u.email_verified_at, u.profile_photo_updated_at, u.payment_prompt_dismissed_date,
         u.profile_photo IS NOT NULL AS has_profile_photo
     """
     active = """

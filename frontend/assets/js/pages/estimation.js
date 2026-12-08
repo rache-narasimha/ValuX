@@ -538,7 +538,7 @@
     const monitorReadOnly = Boolean(window.WorkflowAccess?.isReadOnly?.());
     const retainedDownload = !monitorReadOnly && ready && finalReport.url
       ? `<a class="button-link secondary report-file-download" href="${escapeHtml(finalReport.url)}${finalReport.url.includes("?") ? "&" : "?"}download=1" download title="Download Excel report" aria-label="Download Excel report"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 15v4h14v-4"/></svg></a>` : "";
-    const actionsHtml = monitorReadOnly ? "" : `<div class="output-actions"><button type="button" class="primary" id="generate-from-review" ${previewReady ? "" : "disabled"}>${ready ? "Generate again" : "Generate Excel"}</button>${retainedDownload}</div>`;
+    const actionsHtml = `<div class="output-actions"><button type="button" class="primary" id="generate-from-review" ${previewReady && !monitorReadOnly ? "" : "disabled"}>${ready ? "Generate again" : "Generate Excel"}</button>${retainedDownload}</div>`;
     return `<section class="output-grid"><div class="output-card ${ready ? "is-complete" : "is-pending"}"><div class="report-output-record"><span class="report-output-icon" aria-hidden="true">${ready ? "✓" : outdated ? "!" : "↓"}</span><div class="report-output-copy"><h3>${ready ? "Excel report ready" : outdated ? "Report outdated—generate again" : "Prepare Excel report"}</h3>${fileName ? `<p class="report-output-filename" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</p>` : ""}<p>${ready ? task?.status === "In Progress" ? "Saved to this report. Mark the task Completed when your review is finished." : "Generated from the current workbook inputs." : "Preview the current workbook, then generate a fresh Excel report."}</p></div>${actionsHtml}</div></div></section>`;
   }
 
@@ -1543,11 +1543,11 @@
   function updateOutputControls() {
     const enabled = workbookIssues().length === 0;
     const currentPreview = Boolean(ReportData.preview()?.totalsReviewed);
-    $("generate-xlsx").disabled = !enabled || state.details.workMode !== "online" || !currentPreview;
+    const monitorReadOnly = Boolean(window.WorkflowAccess?.isReadOnly?.());
+    $("generate-xlsx").disabled = monitorReadOnly || !enabled || state.details.workMode !== "online" || !currentPreview;
     $("download-offline").disabled = !enabled || state.details.workMode !== "offline";
     const online = state.details.workMode === "online" && !industrialCentreLine();
-    const monitorReadOnly = Boolean(window.WorkflowAccess?.isReadOnly?.());
-    $("generate-xlsx").hidden = !online || monitorReadOnly;
+    $("generate-xlsx").hidden = !online;
     $("download-offline").hidden = true;
     $("review-report").hidden = !online;
   }
@@ -1723,7 +1723,7 @@
       return null;
     } finally {
       updateOutputControls();
-      if ($("generate-from-review")) $("generate-from-review").disabled = !ReportData.preview()?.totalsReviewed;
+      if ($("generate-from-review")) $("generate-from-review").disabled = !ReportData.preview()?.totalsReviewed || Boolean(window.WorkflowAccess?.isReadOnly?.());
     }
   }
 
@@ -1791,7 +1791,7 @@
         ReportData.setPreview({ id: restore ? restoredPreview.id : preview.preview_id, url, totalsReviewed: true });
         $("status").textContent = restore ? "Latest workbook preview restored" : "Workbook preview ready";
         updateOutputControls();
-        if ($("generate-from-review")) $("generate-from-review").disabled = false;
+        if ($("generate-from-review")) $("generate-from-review").disabled = Boolean(window.WorkflowAccess?.isReadOnly?.());
       }, "Cancel preview");
     } catch (error) {
       if (error.name === "AbortError") {

@@ -14,13 +14,29 @@ from psycopg import IntegrityError
 from psycopg.types.json import Jsonb
 
 from ..auth.database import connection
-from ..business_time import TENANT_TIME_ZONE, TENANT_TIME_ZONE_NAME, tenant_date, tenant_today
+from ..business_time import TENANT_TIME_ZONE, TENANT_TIME_ZONE_NAME, add_working_days, tenant_date, tenant_today
 
 
 STATUSES = ("Unassigned", "In Progress", "On Hold", "Completed", "Closed", "Cancelled")
+PAYMENT_RECEIVED = "Partially Received,Fully Received"
+PAYMENT_OUTSTANDING = "Partially Received,Pending"
+PAYMENT_FEE_RECORDED = "fee-recorded"
+PAYMENT_BASIS_SQL = "COALESCE(p.agreed_fee, p.estimated_fee)"
+PAYMENT_PAID_SQL = "COALESCE(p.received_amount, 0)"
+PAYMENT_OVERDUE_SQL = (
+    f"t.status <> 'Cancelled' "
+    f"AND p.due_date < (CURRENT_TIMESTAMP AT TIME ZONE '{TENANT_TIME_ZONE_NAME}')::date "
+    f"AND {PAYMENT_PAID_SQL} < {PAYMENT_BASIS_SQL}"
+)
+PAYMENT_STATUS_SQL = f"""CASE
+    WHEN {PAYMENT_BASIS_SQL} IS NULL THEN 'Not Set'
+    WHEN {PAYMENT_PAID_SQL} >= {PAYMENT_BASIS_SQL} THEN 'Fully Received'
+    WHEN {PAYMENT_PAID_SQL} = 0 THEN 'Pending'
+    ELSE 'Partially Received' END"""
 HOLD_REASONS = ("Awaiting Documents", "Scheduled Site Visit", "Awaiting Review", "Returned for Correction", "Custom")
 CANCELLATION_REASONS = ("Created by Mistake", "Wrong Details", "Custom")
 CLOSED_REOPEN_WINDOW_DAYS = 15
+EMPLOYEE_REOPEN_WORKING_DAYS = 3
 SIMILAR_TASK_WINDOW_MINUTES = 30
 PRIORITY_DUE_DAYS = {
     "Urgent": (0, 1),
@@ -200,13 +216,11 @@ def _payment_values(row: dict[str, Any]) -> dict[str, Any]:
     basis = agreed if agreed is not None else estimated
     outstanding = max(Decimal("0"), basis - received) if basis is not None else None
     due = row.get("payment_due_date")
-    overdue = bool(due and due < tenant_today() and outstanding is not None and outstanding > 0)
+    overdue = bool(row.get("status") != "Cancelled" and due and due < tenant_today() and outstanding is not None and outstanding > 0)
     if basis is None:
         status = "Not Set"
     elif outstanding == 0:
-        status = "Received"
-    elif overdue:
-        status = "Overdue"
+        status = "Fully Received"
     elif received <= 0:
         status = "Pending"
     else:
@@ -763,6 +777,23 @@ def task_page_payload(rows, total, limit, offset=0):
     }
 
 
+def dismiss_payment_prompt(session: dict[str, Any]) -> None:
+    actor = _actor(session)
+    _require_writable_actor(actor, "Read-only monitor accounts cannot dismiss payment reminders.")
+    with connection() as database:
+        updated = database.execute(
+            """
+            UPDATE auth.users SET payment_prompt_dismissed_date = %s
+            WHERE id = %s AND status = 'active' AND NOT read_only
+              AND role IN ('father', 'employee')
+            RETURNING id
+            """,
+            (tenant_today(), actor["id"]),
+        ).fetchone()
+        if not updated:
+            raise WorkflowError("Only active, writable accounts can dismiss payment reminders.", 403, "forbidden")
+
+
 def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -> dict[str, Any]:
     limit = _bounded_integer(options.get("limit"), 20, 1, 100, "Use a valid task page size.")
     offset = _bounded_integer(options.get("offset"), 0, 0, 10_000_000, "Use a valid task page offset.")
@@ -800,12 +831,6 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
         conditions.append(f"({expression}) IS NULL" if preparation == "unknown" else f"({expression}) = %s")
         if preparation != "unknown":
             params.append(preparation)
-    payment_case = f"""CASE
-        WHEN COALESCE(p.agreed_fee, p.estimated_fee) IS NULL THEN 'Not Set'
-        WHEN COALESCE(p.received_amount, 0) >= COALESCE(p.agreed_fee, p.estimated_fee) THEN 'Received'
-        WHEN p.due_date < (CURRENT_TIMESTAMP AT TIME ZONE '{TENANT_TIME_ZONE_NAME}')::date AND COALESCE(p.received_amount, 0) < COALESCE(p.agreed_fee, p.estimated_fee) THEN 'Overdue'
-        WHEN COALESCE(p.received_amount, 0) = 0 THEN 'Pending'
-        ELSE 'Partially Received' END"""
     report_label_case = """CASE t.report_key
         WHEN 'valuation-general' THEN 'General Property Valuation'
         WHEN 'valuation-agricultural' THEN 'Agricultural Land Valuation'
@@ -815,7 +840,7 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
         ELSE t.report_key END"""
     search = _text(options.get("search"))
     if search:
-        conditions.append(f"CONCAT_WS(' ', t.task_code, t.report_key, t.report_group, ({report_label_case}), t.customer_name, t.property_brief, t.assignee_name_snapshot, t.institution_name_snapshot, t.institution_code_snapshot, t.branch, t.status, t.hold_reason, ({payment_case})) ILIKE %s")
+        conditions.append(f"CONCAT_WS(' ', t.task_code, t.report_key, t.report_group, ({report_label_case}), t.customer_name, t.property_brief, t.assignee_name_snapshot, t.institution_name_snapshot, t.institution_code_snapshot, t.branch, t.status, t.hold_reason, ({PAYMENT_STATUS_SQL}), CASE WHEN {PAYMENT_OVERDUE_SQL} THEN 'Overdue' END) ILIKE %s")
         params.append(f"%{search}%")
     date_basis = _text(options.get("dateBasis")) or "assigned"
     status_dates = {"Completed": "completed_at", "Closed": "closed_at"}
@@ -832,17 +857,39 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
             conditions.append("t.assigned_date >= %s AND t.assigned_date < %s")
             params.extend(bounds)
     payment_filter = _text(options.get("payment"))
-    if payment_filter in {"Partially Received,Received", "Partially Received,Pending"}:
-        if not session or session.get("role") != "father":
-            raise WorkflowError("Only the CEO can filter by payment collection.", 403, "forbidden")
-        conditions.extend((
-            "t.status <> 'Cancelled'",
-            "EXISTS (SELECT 1 FROM app.institutions i WHERE i.active AND i.code = t.institution_code_snapshot)",
-            f"({payment_case}) = ANY(%s)",
-        ))
+    payment_filter = {"Received": "Fully Received", "Partially Received,Received": PAYMENT_RECEIVED}.get(payment_filter, payment_filter)
+    role = session.get("role") if session else None
+    employee_outstanding = role == "employee" and options.get("assignedToMe") == "1"
+    collection_filter = payment_filter in {PAYMENT_RECEIVED, PAYMENT_OUTSTANDING, PAYMENT_FEE_RECORDED}
+    if collection_filter and role != "father" and not (payment_filter == PAYMENT_OUTSTANDING and employee_outstanding):
+        raise WorkflowError("Only the CEO can view firm-wide payment collections. Employees can view their own outstanding payments.", 403, "forbidden")
+    payment_scope = options.get("paymentScope")
+    if collection_filter or payment_filter == "Overdue" or payment_scope in {"active", "all"}:
+        conditions.append("t.status <> 'Cancelled'")
+    active_institutions = (
+        options.get("institutionScope") == "active" or payment_scope == "active"
+        or payment_filter == PAYMENT_FEE_RECORDED
+        or (payment_filter == PAYMENT_RECEIVED and payment_scope != "all")
+    )
+    institution_type = _text(options.get("institutionType"))
+    if active_institutions:
+        institution_match = "i.active AND i.code = t.institution_code_snapshot"
+        if institution_type:
+            institution_match += " AND i.institution_type = %s"
+            params.append(institution_type)
+        conditions.append(f"EXISTS (SELECT 1 FROM app.institutions i WHERE {institution_match})")
+    elif institution_type:
+        conditions.append("t.institution_type_snapshot = %s")
+        params.append(institution_type)
+    if payment_filter in {PAYMENT_RECEIVED, PAYMENT_OUTSTANDING}:
+        conditions.append(f"({PAYMENT_STATUS_SQL}) = ANY(%s)")
         params.append(payment_filter.split(","))
+    elif payment_filter == PAYMENT_FEE_RECORDED:
+        conditions.append(f"{PAYMENT_BASIS_SQL} IS NOT NULL")
+    elif payment_filter == "Overdue":
+        conditions.append(f"({PAYMENT_OVERDUE_SQL})")
     elif payment_filter:
-        conditions.append(f"({payment_case}) = %s")
+        conditions.append(f"({PAYMENT_STATUS_SQL}) = %s")
         params.append(payment_filter)
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     order = "CASE WHEN t.status = 'On Hold' AND t.hold_reason = 'Awaiting Review' THEN 0 ELSE 1 END, " if options.get("status") == "On Hold" else ""
@@ -1324,9 +1371,10 @@ def update_payment(task_code: str, payload: dict[str, Any], session: dict[str, A
         refreshed = _task_row(database, row["task_code"])
         payment = _payment_values(refreshed)
         outstanding = "N/A" if payment["outstanding"] is None else f"₹{payment['outstanding']:,.2f}"
+        status_label = f"{payment['status']} · Overdue" if payment["overdue"] else payment["status"]
         note = _text(values.get("note"))
         automatic = not note and record_ceo_change(database, row, actor, changed_fields, notification="payment")
-        _activity(database, row["id"], actor, "payment", f"Payment updated: {payment['status']}; outstanding {outstanding}.",
+        _activity(database, row["id"], actor, "payment", f"Payment updated: {status_label}; outstanding {outstanding}.",
                   notification="payment" if changed_fields and not automatic else None)
         if note:
             _activity(database, row["id"], actor, "note", note)
@@ -1336,7 +1384,7 @@ def update_payment(task_code: str, payload: dict[str, Any], session: dict[str, A
 def close(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
     def action(database, row, actor, values):
         payment = _payment_values(row)
-        if row["status"] != "Completed" or payment["status"] != "Received" or payment["outstanding"] != 0:
+        if row["status"] != "Completed" or payment["status"] != "Fully Received" or payment["outstanding"] != 0:
             raise WorkflowError("Complete the report and settle the full agreed or estimated fee before closing the request.", 409, "invalid_transition")
         if not row.get("latest_artifact_id"):
             raise WorkflowError("The retained final report is missing.", 409, "artifact_missing")
@@ -1371,17 +1419,35 @@ def cancel(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> 
     return _mutate(task_code, payload, session, action)
 
 
+def _employee_reopen_deadline(row: dict[str, Any]) -> date | None:
+    completed_at = row.get("completed_at")
+    return add_working_days(completed_at, EMPLOYEE_REOPEN_WORKING_DAYS) if completed_at else None
+
+
 def reopen(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
     def action(database, row, actor, values):
-        if actor["role"] != "father":
-            raise WorkflowError("Only the CEO can reopen a completed or closed task.", 403, "forbidden")
-        note = _required(values.get("note"), "Add a work note explaining why the completed or closed task is being reopened.")
         if row["status"] not in {"Completed", "Closed"}:
             raise WorkflowError("Only a completed or closed task can be reopened.", 409, "invalid_transition")
-        if row["status"] == "Closed":
-            closed_at = row.get("closed_at")
-            if not closed_at or tenant_today() > tenant_date(closed_at) + timedelta(days=CLOSED_REOPEN_WINDOW_DAYS):
-                raise WorkflowError(f"Closed tasks can be reopened within {CLOSED_REOPEN_WINDOW_DAYS} calendar days of closure.", 409, "reopen_expired")
+        if actor["role"] == "father":
+            if row["status"] == "Closed":
+                closed_at = row.get("closed_at")
+                if not closed_at or tenant_today() > tenant_date(closed_at) + timedelta(days=CLOSED_REOPEN_WINDOW_DAYS):
+                    raise WorkflowError(f"Closed tasks can be reopened within {CLOSED_REOPEN_WINDOW_DAYS} calendar days of closure.", 409, "reopen_expired")
+        elif actor["role"] == "employee":
+            if row.get("assignee_user_id") != actor["id"]:
+                raise WorkflowError("Only the assigned employee or CEO can reopen this task.", 403, "forbidden")
+            if row["status"] != "Completed":
+                raise WorkflowError("Only the CEO can reopen a closed task.", 403, "forbidden")
+            deadline = _employee_reopen_deadline(row)
+            if not deadline or tenant_today() > deadline:
+                raise WorkflowError(
+                    "Your 3 working-day self-reopen period has ended. Request CEO (K. Sivaprasad) to reopen this task.",
+                    409,
+                    "reopen_expired",
+                )
+        else:
+            raise WorkflowError("Only the CEO or assigned employee can reopen an eligible task.", 403, "forbidden")
+        note = _required(values.get("note"), "Add a work note explaining why the completed or closed task is being reopened.")
         previous = row["status"]
         if row.get("latest_artifact_id"):
             database.execute("UPDATE app.task_artifacts SET superseded_at = COALESCE(superseded_at, NOW()) WHERE id = %s", (row["latest_artifact_id"],))
@@ -1397,6 +1463,29 @@ def reopen(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> 
                 database.execute("UPDATE app.tasks SET status=CASE WHEN status IN ('Completed','Closed') THEN 'In Progress' ELSE status END, completed_at=NULL, closed_at=NULL, reopened_at=CASE WHEN %s THEN NOW() ELSE reopened_at END, report_generated_at=NULL, latest_artifact_id=NULL, estimation_correction_pending=TRUE, estimation_review_required=TRUE, version=version+1, updated_at=NOW() WHERE id=%s", (terminal, child["id"]))
                 database.execute("UPDATE app.report_drafts SET preview_fingerprint=NULL, preview_token=NULL, preview_artifact_id=NULL, revision=revision+1 WHERE task_id=%s", (child["id"],))
                 _activity(database, child["id"], actor, "status", "Linked estimation reopened; this report requires correction. " + note, {"estimationTask": row["task_code"], "previousStatus": child["status"]})
+    return _mutate(task_code, payload, session, action)
+
+
+def request_reopen(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
+    def action(database, row, actor, values):
+        if actor["role"] != "employee" or row.get("assignee_user_id") != actor["id"]:
+            raise WorkflowError("Only the assigned employee can request a CEO reopen for this task.", 403, "forbidden")
+        if row["status"] != "Completed":
+            raise WorkflowError("Only a completed task past the employee reopen window can be submitted for CEO reopen.", 409, "invalid_transition")
+        deadline = _employee_reopen_deadline(row)
+        if deadline and tenant_today() <= deadline:
+            raise WorkflowError("You can reopen this completed task directly within 3 working days of completion.", 409, "reopen_still_allowed")
+        note = _required(values.get("note"), "Add a work note explaining why you are requesting the CEO to reopen this task.")
+        _update_task(database, row["id"], "status = status", ())
+        _activity(
+            database,
+            row["id"],
+            actor,
+            "status",
+            f"Reopen requested from CEO (K. Sivaprasad): {note}",
+            {"requestType": "reopen", "requestedBy": actor["login"]},
+            notification="reopen_request",
+        )
     return _mutate(task_code, payload, session, action)
 
 

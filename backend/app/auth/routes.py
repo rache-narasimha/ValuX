@@ -6,6 +6,7 @@ import smtplib
 from http.cookies import SimpleCookie
 from pathlib import Path
 
+from ..business_time import tenant_today
 from ..whatsapp import config as whatsapp_config, contacts as whatsapp
 from . import account, mailer, service
 from .config import (
@@ -361,5 +362,9 @@ def authentication_context_script(session, csrf: str) -> bytes:
         "user_id": session["login_id"],
         "profile_photo": session["has_profile_photo"],
     })
-    safe_json = json.dumps({"user": user, "csrf": csrf}, separators=(",", ":")).replace("<", "\\u003c")
+    safe_json = json.dumps({
+        "user": user,
+        "csrf": csrf,
+        "paymentPromptDismissedToday": session.get("payment_prompt_dismissed_date") == tenant_today(),
+    }, separators=(",", ":")).replace("<", "\\u003c")
     return f"<script>window.__VALUX_AUTH_CONTEXT__={safe_json};</script>".encode("utf-8")

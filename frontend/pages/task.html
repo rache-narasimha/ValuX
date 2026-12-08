@@ -36,6 +36,7 @@
               <div class="section-heading"><div><h2><span class="app-inline-icon" data-app-icon="activity" aria-hidden="true"></span>Work notes and activity</h2><p>Use this one work-note field for progress and for any action requiring context.</p></div></div>
               <form id="note-form" class="inline-form"><label for="work-note">Add work note</label><textarea id="work-note" placeholder="Record acknowledgement, routing justification, progress, ambiguity or review context"></textarea><button class="primary" type="submit">Add note</button></form>
               <p id="action-error" class="form-error" role="alert" hidden></p>
+              <p id="action-feedback" class="readonly-notice" role="status" hidden></p>
               <ol id="activity-list" class="activity-list"></ol>
             </article>
           </div>
@@ -87,6 +88,12 @@
         <form id="reopen-form" class="stack-form"><div class="field"><label for="reopen-work-note">Work note</label><textarea id="reopen-work-note" required placeholder="Explain why this request must be reopened"></textarea></div><p id="reopen-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button class="secondary" type="button" data-close-reopen>Cancel</button><button class="primary" type="submit">Reopen task</button></div></form>
       </section>
     </div>
+    <div class="workflow-modal" id="reopen-request-modal" hidden>
+      <section class="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby="reopen-request-title">
+        <div class="dialog-heading"><div><h2 id="reopen-request-title">Request CEO reopen</h2><p id="reopen-request-help">Your 3-working-day employee reopen window has passed. Send a request to K. Sivaprasad (CEO) explaining why this completed task must be reopened.</p></div><button type="button" class="modal-x" data-close-reopen-request aria-label="Close">×</button></div>
+        <form id="reopen-request-form" class="stack-form"><div class="field"><label for="reopen-request-note">Reason for reopening</label><textarea id="reopen-request-note" required placeholder="Explain why this completed task needs CEO approval to reopen"></textarea></div><p id="reopen-request-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button class="secondary" type="button" data-close-reopen-request>Cancel</button><button id="reopen-request-submit" class="primary" type="submit">Request CEO reopen</button></div></form>
+      </section>
+    </div>
     <div class="workflow-modal" id="hold-modal" hidden>
       <section class="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby="hold-title">
         <div class="dialog-heading"><div><h2 id="hold-title">Put task on hold</h2><p>Select the reason and record the required work note.</p></div><button type="button" class="modal-x" data-close-hold aria-label="Close">×</button></div>
@@ -95,6 +102,20 @@
           <div class="field"><label for="hold-work-note">Work note</label><textarea id="hold-work-note" placeholder="Explain what is awaited or what must happen next"></textarea></div>
           <p id="hold-error" class="form-error" role="alert" hidden></p>
           <div class="dialog-actions"><button class="secondary" type="button" data-close-hold>Cancel</button><button class="primary" type="submit">Put on hold</button></div>
+        </form>
+      </section>
+    </div>
+    <div class="workflow-modal" id="payment-setup-modal" hidden>
+      <section class="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby="payment-setup-title">
+        <div class="dialog-heading"><div><h2 id="payment-setup-title">Set up payment before opening report</h2><p id="payment-setup-help">Enter at least an estimated or agreed fee before opening the report form.</p></div><button type="button" class="modal-x" data-close-payment-setup aria-label="Close">×</button></div>
+        <form id="payment-setup-form" class="stack-form">
+          <div class="field"><label for="setup-estimated-fee">Estimated fee</label><input id="setup-estimated-fee" inputmode="decimal" /></div>
+          <div class="field"><label for="setup-agreed-fee">Agreed fee</label><input id="setup-agreed-fee" inputmode="decimal" /></div>
+          <div class="field"><label for="setup-received-fee">Amount received</label><input id="setup-received-fee" inputmode="decimal" /></div>
+          <div class="field"><label for="setup-payment-due-date">Payment due date</label><input id="setup-payment-due-date" type="date" /><small class="field-help">Optional before completion. Defaults to seven calendar days after completion.</small></div>
+          <div class="payment-summary"><span>Outstanding</span><strong id="setup-outstanding-fee">N/A</strong><small id="setup-payment-status" class="payment-badge payment-not-set">Not Set</small></div>
+          <p id="payment-setup-error" class="form-error" role="alert" hidden></p>
+          <div class="dialog-actions"><button class="secondary" type="button" data-close-payment-setup>Cancel</button><button id="payment-setup-submit" class="primary" type="submit">Save payment &amp; open report</button></div>
         </form>
       </section>
     </div>

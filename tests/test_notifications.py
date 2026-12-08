@@ -55,6 +55,11 @@ try:
     for event in ("completed", "closed"):
         service._activity(database, internal, service._actor(employee), "status", "QA " + event, notification=event)
         assert employee["user_id"] not in recipients(event) and ceo["user_id"] in recipients(event)
+    database.execute("UPDATE app.tasks SET status = 'Completed', hold_reason = NULL, completed_at = NOW() - INTERVAL '10 days' WHERE id = %s", (internal,))
+    service.request_reopen(task["id"], {"version": task["version"], "note": "Need CEO reopen"}, employee)
+    req_recipients = recipients("reopen_request")
+    assert {ceo["user_id"], other_ceo["user_id"]} <= req_recipients
+    assert employee["user_id"] not in req_recipients and other_employee["user_id"] not in req_recipients
     response = notifications.list_for(employee, {})
     assert response["unread"] > 0 and len(response["items"]) <= 20
     target = response["items"][0]["id"]

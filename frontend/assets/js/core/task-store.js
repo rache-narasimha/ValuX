@@ -6,9 +6,10 @@
   const STATUS_DATE_FIELDS = { Completed: "completedAt", Closed: "closedAt" };
   const VALUATION_TYPES = ["general", "agricultural"];
   const PAYMENT_STATUS_PAIRS = {
-    received: "Partially Received,Received",
+    received: "Partially Received,Fully Received",
     pending: "Partially Received,Pending",
   };
+  const FEE_RECORDED = "fee-recorded";
   const HOLD_REASONS = ["Awaiting Documents", "Scheduled Site Visit", "Awaiting Review", "Returned for Correction", "Custom"];
   const CANCELLATION_REASONS = ["Created by Mistake", "Wrong Details", "Custom"];
   const EMPLOYEES = window.__VALUX_BUSINESS_CONTEXT__?.employees || [];
@@ -25,6 +26,7 @@
     completion: { group: "completion", code: "CMP", label: "Completion Report", route: "/progress-completion" },
   };
   const REOPEN_WINDOW_DAYS = 15;
+  const EMPLOYEE_REOPEN_WORKING_DAYS = 3;
   const remoteMode = true;
   const remoteTasks = new Map();
 
@@ -93,11 +95,21 @@
     const outstanding = Math.max(0, basis.amount - received);
     const due = localDate(payment.dueDate);
     const today = ValuxTime.parseDate(ValuxTime.dateString(reference));
-    const overdue = Boolean(due && today > due && outstanding > 0);
-    const status = overdue ? "Overdue" : received <= 0 ? "Pending" : outstanding > 0 ? "Partially Received" : "Received";
+    const overdue = Boolean(task?.status !== "Cancelled" && due && today > due && outstanding > 0);
+    const status = outstanding === 0 ? "Fully Received" : received === 0 ? "Pending" : "Partially Received";
     const standardMaximum = task?.completedAt ? localDate(addDays(task.completedAt, 7)) : null;
     const outsideStandard = Boolean(due && standardMaximum && due > standardMaximum);
     return { basis: basis.amount, basisSource: basis.source, outstanding, status, overdue, outsideStandard };
+  }
+
+  function paymentStatusLabel(payment) {
+    return payment.overdue ? `${payment.status} · Overdue` : payment.status;
+  }
+
+  function normalizePaymentFilter(filter) {
+    if (filter === "Received") return "Fully Received";
+    if (filter === "Partially Received,Received") return PAYMENT_STATUS_PAIRS.received;
+    return filter || "";
   }
 
   function dueDateRange(priority, assignedDate) {
@@ -191,6 +203,7 @@
   function updatePayment(taskId, values) { return remoteAction(taskId, "payment", values); }
   function close(taskId, note) { return remoteAction(taskId, "close", { note }); }
   function reopen(taskId, note) { return remoteAction(taskId, "reopen", { note }); }
+  function requestReopen(taskId, note) { return remoteAction(taskId, "reopen-request", { note }); }
   function cancel(taskId, reason, note) { return remoteAction(taskId, "cancel", { reason, note }); }
 
   async function removeInstitutionArtifact(taskId) {
@@ -229,13 +242,25 @@
     return !task.reopenedAt || new Date(artifact.generatedAt) >= new Date(task.reopenedAt);
   }
 
-  function reopenDeadline(task) {
+  function reopenDeadline(task, role = window.WorkflowAccess?.currentRole?.()) {
+    if (role === "employee") {
+      return task?.status === "Completed" && task.completedAt
+        ? ValuxTime.addWorkingDays(task.completedAt, EMPLOYEE_REOPEN_WORKING_DAYS)
+        : "";
+    }
     return task?.status === "Closed" && task.closedAt ? addDays(task.closedAt, REOPEN_WINDOW_DAYS) : "";
   }
-  function canReopen(task, reference = ValuxTime.todayDate()) {
+  function canReopen(task, reference = ValuxTime.todayDate(), role = window.WorkflowAccess?.currentRole?.()) {
+    if (role === "employee") {
+      if (task?.status !== "Completed") return false;
+      const deadline = localDate(reopenDeadline(task, "employee"));
+      const current = ValuxTime.parseDate(ValuxTime.dateString(reference));
+      if (!deadline || !current) return false;
+      return current <= deadline;
+    }
     if (task?.status === "Completed") return true;
     if (task?.status !== "Closed") return false;
-    const deadline = localDate(reopenDeadline(task));
+    const deadline = localDate(reopenDeadline(task, role));
     const current = ValuxTime.parseDate(ValuxTime.dateString(reference));
     if (!deadline || !current) return false;
     return current <= deadline;
@@ -251,11 +276,20 @@
     const search = String(options.search || "").trim().toLowerCase();
     const offset = Math.max(0, Number(options.offset) || 0);
     const limit = Math.max(1, Number(options.limit) || 20);
-    const collectionPair = Object.values(PAYMENT_STATUS_PAIRS).includes(options.payment);
-    const paymentStatuses = collectionPair ? options.payment.split(",") : [options.payment];
+    const payment = normalizePaymentFilter(options.payment);
+    const collectionPair = Object.values(PAYMENT_STATUS_PAIRS).includes(payment);
+    const collectionFilter = collectionPair || payment === FEE_RECORDED;
+    const paymentStatuses = payment.split(",");
     const dateField = options.dateBasis === "status" ? STATUS_DATE_FIELDS[options.status] : "assignedDate";
-    if (collectionPair && window.WorkflowAccess?.currentRole() !== "father") return { total: 0, items: [], hasMore: false };
-    const activeTypes = options.institutionScope === "active" || collectionPair
+    const role = window.WorkflowAccess?.currentRole();
+    const self = options.assignedToMe === "1";
+    const assigneeId = self ? window.__VALUX_AUTH_CONTEXT__?.user?.id : options.assigneeId;
+    if (collectionFilter && role !== "father" && !(role === "employee" && self && assigneeId && payment === PAYMENT_STATUS_PAIRS.pending)) {
+      throw Object.assign(new Error("Only the CEO can view firm-wide payment collections. Employees can view their own outstanding payments."), { status: 403 });
+    }
+    const collectionScope = collectionFilter || payment === "Overdue" || ["active", "all"].includes(options.paymentScope);
+    const activeTypes = options.institutionScope === "active" || options.paymentScope === "active"
+      || payment === FEE_RECORDED || (payment === PAYMENT_STATUS_PAIRS.received && options.paymentScope !== "all")
       ? new Map(window.InstitutionStore.active().map(({ code, type }) => [code, type]))
       : null;
     let tasks = all().filter((task) => {
@@ -263,18 +297,21 @@
       if (options.group && options.group !== "all" && task.reportGroup !== options.group) return false;
       if (["valuation", "revaluation"].includes(options.group) && options.valuationType && task.reportKey !== `valuation-${options.valuationType}`) return false;
       if (options.status && task.status !== options.status) return false;
-      if (options.assigneeId && task.assigneeId !== options.assigneeId) return false;
+      if ((self || assigneeId) && task.assigneeId !== assigneeId) return false;
       if (options.assignee && task.assignee !== options.assignee) return false;
       if (options.holdReason && task.holdReason !== options.holdReason) return false;
-      if (collectionPair && (task.status === "Cancelled" || !activeTypes.has(task.institutionCode))) return false;
-      if (options.payment && !paymentStatuses.includes(task.payment.status)) return false;
+      if (collectionScope && task.status === "Cancelled") return false;
+      if (activeTypes && !activeTypes.has(task.institutionCode)) return false;
+      if (payment === FEE_RECORDED && task.payment.basis === null) return false;
+      if (payment === "Overdue" && !task.payment.overdue) return false;
+      if (payment && payment !== FEE_RECORDED && payment !== "Overdue" && !paymentStatuses.includes(task.payment.status)) return false;
       if (options.institution && task.institutionCode !== options.institution) return false;
       if (options.preparationSource && (task.preparationSource || "unknown") !== options.preparationSource) return false;
-      const institutionType = options.institutionScope === "active" ? activeTypes.get(task.institutionCode) : task.institutionType;
+      const institutionType = activeTypes ? activeTypes.get(task.institutionCode) : task.institutionType;
       if (options.institutionType && institutionType !== options.institutionType) return false;
       if (options.period && !matchesPeriod(task, options.period, dateField, options.periodReference)) return false;
       if (search) {
-        const haystack = [task.id, task.customerName, task.reportName, task.assignee, task.institutionName, task.institutionCode, task.branch, task.propertyBrief, task.status, task.holdReason, task.payment.status].join(" ").toLowerCase();
+        const haystack = [task.id, task.customerName, task.reportName, task.assignee, task.institutionName, task.institutionCode, task.branch, task.propertyBrief, task.status, task.holdReason, paymentStatusLabel(task.payment)].join(" ").toLowerCase();
         if (!haystack.includes(search)) return false;
       }
       return true;
@@ -322,13 +359,13 @@
   if (window.__VALUX_BUSINESS_CONTEXT__?.linkedTask) cacheRemote(window.__VALUX_BUSINESS_CONTEXT__.linkedTask, null, true);
 
   window.TaskStore = {
-    STATUSES, STATUS_DATE_FIELDS, VALUATION_TYPES, PAYMENT_STATUS_PAIRS, HOLD_REASONS, CANCELLATION_REASONS, EMPLOYEES, REPORTS,
+    STATUSES, STATUS_DATE_FIELDS, VALUATION_TYPES, PAYMENT_STATUS_PAIRS, FEE_RECORDED, HOLD_REASONS, CANCELLATION_REASONS, EMPLOYEES, REPORTS,
     create, get, query, summary, addNote, assign, putOnHold, resume,
-    markReportGenerated, complete, updatePayment, close, reopen, cancel, removeInstitutionArtifact,
-    matchesPeriod, periodBounds, dueDateRange, billingBasis, paymentSummary, all,
+    markReportGenerated, complete, updatePayment, close, reopen, requestReopen, cancel, removeInstitutionArtifact,
+    matchesPeriod, periodBounds, dueDateRange, billingBasis, paymentSummary, paymentStatusLabel, normalizePaymentFilter, all,
     canReopen, reopenDeadline, storageStatus, requiredArtifactLabel, latestArtifact,
     finalArtifact, hasFreshRequiredArtifact, requiresInstitutionOfflineArtifact, estimationCandidates, progressReportsFor,
     loadAll, loadTask, refresh: loadTask, acceptServerTask: cacheRemote, fetchTasks, eligibleEstimations,
-    ready: loadAll, remoteMode, REOPEN_WINDOW_DAYS,
+    ready: loadAll, remoteMode, REOPEN_WINDOW_DAYS, EMPLOYEE_REOPEN_WORKING_DAYS,
   };
 })();

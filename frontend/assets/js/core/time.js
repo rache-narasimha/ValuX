@@ -44,6 +44,17 @@
     return isoDate(source);
   }
 
+  function addWorkingDays(value, amount) {
+    const source = parseDate(value);
+    if (!source) return "";
+    let remaining = Math.max(0, Number(amount || 0));
+    while (remaining > 0) {
+      source.setUTCDate(source.getUTCDate() + 1);
+      if (source.getUTCDay() !== 0) remaining -= 1;
+    }
+    return isoDate(source);
+  }
+
   function today() { return dateString(new Date()); }
   function todayDate() { return parseDate(today()); }
 
@@ -57,5 +68,5 @@
     }).format(source);
   }
 
-  window.ValuxTime = { timeZone, today, todayDate, dateString, parseDate, isoDate, addDays, formatDate };
+  window.ValuxTime = { timeZone, today, todayDate, dateString, parseDate, isoDate, addDays, addWorkingDays, formatDate };
 })();

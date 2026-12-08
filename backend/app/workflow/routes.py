@@ -27,6 +27,7 @@ TASK_ACTIONS = {
     "close": service.close,
     "cancel": service.cancel,
     "reopen": service.reopen,
+    "reopen-request": service.request_reopen,
 }
 
 GET_ROUTES = {
@@ -177,11 +178,15 @@ def handle_get(handler, path: str) -> bool:
 
 
 def handle_post(handler, path: str) -> bool:
-    if path not in {"/api/tasks", "/api/notifications/read"} and not path.startswith(("/api/tasks/", "/api/institutions")):
+    if path not in {"/api/tasks", "/api/notifications/read", "/api/payment-prompt/dismiss"} and not path.startswith(("/api/tasks/", "/api/institutions")):
         return False
     try:
         session = auth_routes.require_full_session(handler)
         auth_routes.verify_csrf(handler)
+        if path == "/api/payment-prompt/dismiss":
+            service.dismiss_payment_prompt(session)
+            handler.send_json({"ok": True})
+            return True
         payload = auth_routes.read_payload(handler, 256 * 1024)
         if path == "/api/notifications/read":
             notifications.mark_read(session, payload)

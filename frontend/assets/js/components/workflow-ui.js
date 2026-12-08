@@ -28,14 +28,19 @@
     return "#087ea4";
   }
 
-  function fatal(message) {
+  function clearFatal() {
+    document.querySelectorAll(".global-error").forEach((element) => element.remove());
+  }
+
+  function fatal(message, title = "Local data could not be loaded") {
+    clearFatal();
     const alert = document.createElement("div");
     alert.className = "global-error";
     alert.setAttribute("role", "alert");
-    alert.innerHTML = `<strong>Local data could not be loaded</strong><p>${escape(message)}</p>`;
+    alert.innerHTML = `<strong>${escape(title)}</strong><p>${escape(message)}</p>`;
     const target = document.querySelector("main") || document.body;
     target.prepend(alert);
   }
 
-  window.WorkflowUI = { escape, date, currency, statusClass, paymentClass, chartColor, fatal };
+  window.WorkflowUI = { escape, date, currency, statusClass, paymentClass, chartColor, fatal, clearFatal };
 })();
