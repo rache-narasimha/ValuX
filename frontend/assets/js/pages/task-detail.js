@@ -5,6 +5,7 @@
   const taskId = new URLSearchParams(window.location.search).get("id");
   let task = TaskStore.get(taskId);
   let assigneePicker = null;
+  let approvalRows = [];
 
   const element = (id) => document.getElementById(id);
   const content = element("task-content");
@@ -32,7 +33,7 @@
   }
   content.hidden = false;
 
-  TaskStore.HOLD_REASONS.forEach((reason) => element("hold-reason").add(new Option(reason, reason)));
+  TaskStore.HOLD_REASONS.forEach((reason) => element("hold-reason").add(new Option(reason === "Awaiting Review" ? "Awaiting CEO review" : reason, reason)));
   element("cancel-reason").add(new Option("Select reason", ""));
   TaskStore.CANCELLATION_REASONS.forEach((reason) => element("cancel-reason").add(new Option(reason, reason)));
 
@@ -153,10 +154,12 @@
     const reopen = element("reopen-task-button");
     const canDirectReopen = WorkflowAccess.can("reopenTask", task);
     const canRequestReopen = WorkflowAccess.can("requestReopen", task);
+    const awaitingDecision = approvalRows.some((request) => request.kind === "reopen" && request.status === "pending");
     const fatherTerminalView = WorkflowAccess.currentRole() === "father" && !WorkflowAccess.isReadOnly() && ["Completed", "Closed"].includes(task.status);
     const employeeCompletedView = WorkflowAccess.currentRole() === "employee" && !WorkflowAccess.isReadOnly() && (canDirectReopen || canRequestReopen);
-    reopen.hidden = !(fatherTerminalView || employeeCompletedView);
-    reopen.disabled = fatherTerminalView ? !canDirectReopen : !(canDirectReopen || canRequestReopen);
+    reopen.hidden = !(fatherTerminalView || employeeCompletedView) || (fatherTerminalView && awaitingDecision);
+    reopen.disabled = awaitingDecision || (fatherTerminalView ? !canDirectReopen : !(canDirectReopen || canRequestReopen));
+    reopen.textContent = awaitingDecision && employeeCompletedView ? "Awaiting CEO decision" : "Reopen task";
     reopen.title = reopen.disabled
       ? `The ${TaskStore.REOPEN_WINDOW_DAYS}-day reopening window has expired.`
       : canRequestReopen
@@ -281,6 +284,100 @@
     }
   }
 
+  async function loadApprovals(append = false) {
+    const user = WorkflowAccess.currentUser();
+    if (user.readOnly) return;
+    const card = element("assignment-approvals");
+    const error = element("assignment-approval-error");
+    const more = element("assignment-approval-more");
+    const selection = /^#approval-([0-9a-f-]{36})$/.exec(location.hash)?.[1];
+    try {
+      error.hidden = true;
+      const payload = await BusinessApi.get("/api/approvals", {
+        task: taskId, offset: append ? approvalRows.length : 0, selected: selection,
+      });
+      approvalRows = append ? [...approvalRows, ...payload.items.filter((item) => !approvalRows.some((old) => old.id === item.id))] : payload.items;
+      card.hidden = !approvalRows.length;
+      more.hidden = !payload.hasMore;
+      const list = element("assignment-approval-list");
+      list.replaceChildren();
+      for (const request of approvalRows) {
+        const item = document.createElement("section");
+        item.id = `approval-${request.id}`;
+        item.className = "assignment-approval";
+        item.tabIndex = -1;
+        const title = document.createElement("h3");
+        const state = request.status[0].toUpperCase() + request.status.slice(1);
+        title.textContent = `${request.label} · ${state}`;
+        const reason = document.createElement("p");
+        reason.textContent = `${request.requester} · ${request.reason}`;
+        item.append(title, reason);
+        if (request.assignment) {
+          const scope = document.createElement("p");
+          const { institutionCode, branch, customerName, propertyBrief } = request.assignment;
+          scope.textContent = [institutionCode, branch, customerName, propertyBrief, request.assignment.assignedDate].filter(Boolean).join(" · ");
+          item.append(scope);
+        }
+        if (request.comment) {
+          const comment = document.createElement("p");
+          comment.textContent = `CEO comment: ${request.comment}`;
+          item.append(comment);
+        }
+        if (user.role === "father" && request.status === "pending") {
+          const form = document.createElement("form");
+          form.className = "stack-form";
+          const label = document.createElement("label");
+          label.textContent = "Decision comment";
+          const comment = document.createElement("textarea");
+          comment.required = true;
+          label.append(comment);
+          const actions = document.createElement("div");
+          actions.className = "dialog-actions";
+          for (const [decision, text] of [["rejected", "Reject"], ["approved", "Approve"]]) {
+            const button = document.createElement("button");
+            button.type = "submit";
+            button.value = decision;
+            button.className = decision === "approved" ? "primary" : "secondary";
+            button.textContent = text;
+            actions.append(button);
+          }
+          form.append(label, actions);
+          item.append(form);
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            for (const button of actions.children) button.disabled = true;
+            try {
+              await TaskStore.decideApproval(taskId, request.id, event.submitter.value, comment.value);
+              render();
+              await loadApprovals();
+              window.dispatchEvent(new Event("sln:approvals-changed"));
+            } catch (exception) {
+              error.textContent = exception.message;
+              error.hidden = false;
+            } finally {
+              for (const button of actions.children) button.disabled = false;
+            }
+          });
+        }
+        if (user.role === "employee" && request.status === "approved" && !request.used && request.kind !== "reopen") {
+          const link = document.createElement("a");
+          link.className = "quiet-link";
+          const query = new URLSearchParams({ approval: request.id, source: request.taskId });
+          link.href = `/tasks/new?${query}`;
+          link.textContent = "Continue approved assignment";
+          item.append(link);
+        }
+        list.append(item);
+      }
+      if (selection) element(`approval-${selection}`)?.focus();
+      configureWorkflow();
+    } catch (exception) {
+      card.hidden = false;
+      error.textContent = exception.message;
+      error.hidden = false;
+    }
+  }
+
   async function verifyFinalReport(artifact) {
     try {
       const response = await fetch(artifact.url, { method: "HEAD", cache: "no-store" });
@@ -319,6 +416,7 @@
     ];
     if (task.linkedEstimationId) assignmentDetails.splice(5, 0, ["Linked estimation", task.linkedEstimationId]);
     if (task.referenceEstimationId) assignmentDetails.splice(5, 0, ["Reference estimate", task.referenceEstimationId]);
+    if (task.loanReferenceId) assignmentDetails.splice(5, 0, ["Existing loan valuation", task.loanReferenceId]);
     if (task.linkedEstimationId && task.ownPreparationSource) {
       const preparationLabel = { online: "Online", retrospective: "Retrospective" }[task.ownPreparationSource];
       if (preparationLabel) assignmentDetails.splice(6, 0, ["Report preparation", preparationLabel]);
@@ -471,6 +569,9 @@
   });
 
   element("cancel-task-button").addEventListener("click", () => {
+    const employee = WorkflowAccess.currentRole() === "employee";
+    element("cancel-help").textContent = employee ? "Add a work note. The CEO will be notified." : "The full assignment history is retained.";
+    element("cancel-work-note").required = employee;
     element("cancel-work-note").value = "";
     element("cancel-error").hidden = true;
     openModal(cancelModal);
@@ -522,12 +623,8 @@
     const submit = element("reopen-request-submit");
     submit.disabled = true;
     try {
-      await TaskStore.requestReopen(taskId, element("reopen-request-note").value);
-      closeModal(reopenRequestModal);
-      render();
-      element("action-error").hidden = true;
-      element("action-feedback").textContent = "Reopen request sent to CEO (K. Sivaprasad).";
-      element("action-feedback").hidden = false;
+      const result = await BusinessApi.post("/api/approvals", { taskId, kind: "reopen", reason: element("reopen-request-note").value });
+      location.assign("/requests?" + new URLSearchParams({ request: result.id, sent: "1" }));
     } catch (error) {
       showModalError("reopen-request-error", error);
     } finally {
@@ -536,4 +633,6 @@
   });
 
   render();
+  element("assignment-approval-more").addEventListener("click", () => loadApprovals(true));
+  loadApprovals();
 })();

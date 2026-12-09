@@ -204,6 +204,9 @@
   function close(taskId, note) { return remoteAction(taskId, "close", { note }); }
   function reopen(taskId, note) { return remoteAction(taskId, "reopen", { note }); }
   function requestReopen(taskId, note) { return remoteAction(taskId, "reopen-request", { note }); }
+  function decideApproval(taskId, approvalId, decision, comment) {
+    return remoteAction(taskId, "approval-decision", { approvalId, decision, comment });
+  }
   function cancel(taskId, reason, note) { return remoteAction(taskId, "cancel", { reason, note }); }
 
   async function removeInstitutionArtifact(taskId) {
@@ -297,6 +300,7 @@
       if (options.group && options.group !== "all" && task.reportGroup !== options.group) return false;
       if (["valuation", "revaluation"].includes(options.group) && options.valuationType && task.reportKey !== `valuation-${options.valuationType}`) return false;
       if (options.status && task.status !== options.status) return false;
+      if (options.excludeCancelled === "1" && task.status === "Cancelled") return false;
       if ((self || assigneeId) && task.assigneeId !== assigneeId) return false;
       if (options.assignee && task.assignee !== options.assignee) return false;
       if (options.holdReason && task.holdReason !== options.holdReason) return false;
@@ -342,12 +346,14 @@
   }
 
   async function eligibleEstimations(reportKey, assignedDate, options = {}) {
-    const endpoint = reportKey === "revaluation" ? "/api/valuations/eligible"
+    const endpoint = ["revaluation", "existing-loan"].includes(reportKey) ? "/api/valuations/eligible"
       : reportKey === "valuation-general" ? "/api/valuation/estimations" : "/api/estimations/eligible";
     const payload = await BusinessApi.get(endpoint, {
       reportKey, assignedDate, search: options.search || "", institution: options.institution || "",
       status: options.status || "", period: options.period || "", periodReference: options.periodReference || "",
       offset: options.offset || 0, limit: options.limit || 20,
+      purpose: reportKey === "existing-loan" ? "existing-loan" : "",
+      includeLocked: ["progress", "completion"].includes(reportKey) ? "1" : "",
     });
     if (reportKey !== "valuation-general") {
       payload.items.forEach((task) => cacheRemote(task, remoteTasks.get(task.id), true));
@@ -361,7 +367,7 @@
   window.TaskStore = {
     STATUSES, STATUS_DATE_FIELDS, VALUATION_TYPES, PAYMENT_STATUS_PAIRS, FEE_RECORDED, HOLD_REASONS, CANCELLATION_REASONS, EMPLOYEES, REPORTS,
     create, get, query, summary, addNote, assign, putOnHold, resume,
-    markReportGenerated, complete, updatePayment, close, reopen, requestReopen, cancel, removeInstitutionArtifact,
+    markReportGenerated, complete, updatePayment, close, reopen, requestReopen, decideApproval, cancel, removeInstitutionArtifact,
     matchesPeriod, periodBounds, dueDateRange, billingBasis, paymentSummary, paymentStatusLabel, normalizePaymentFilter, all,
     canReopen, reopenDeadline, storageStatus, requiredArtifactLabel, latestArtifact,
     finalArtifact, hasFreshRequiredArtifact, requiresInstitutionOfflineArtifact, estimationCandidates, progressReportsFor,

@@ -100,3 +100,4 @@ body:not(.workflow-page) main > aside .powered-by { color: #f6d4c3; order: 1000;
   .account-photo-row { gap: 12px; align-items: start; }
   .account-photo-row .quiet-link { margin: 10px 0 0; }
 }
+#approval-toast { position: fixed; inset: auto 1rem 1rem auto; z-index: 100; display: flex; align-items: center; gap: 1rem; max-width: min(28rem, 92vw); padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, Canvas); color: var(--ink); box-shadow: 0 4px 24px #0003; }

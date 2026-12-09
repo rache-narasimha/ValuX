@@ -34,7 +34,7 @@
     return configured().map((institution) => ({
       ...institution,
       count: forInstitution(tasks, institution.code)
-        .filter((task) => TaskStore.matchesPeriod(task, period, "assignedDate", reference)).length,
+        .filter((task) => task.status !== "Cancelled" && TaskStore.matchesPeriod(task, period, "assignedDate", reference)).length,
     }));
   }
 

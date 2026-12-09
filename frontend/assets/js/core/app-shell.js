@@ -5,6 +5,7 @@
   const COLLAPSE_KEY = "sln.application.sidebar-collapsed.v1";
   const images = new URL("../../images/", document.currentScript.src);
   let durableSummary = window.__VALUX_BUSINESS_CONTEXT__?.summary || null;
+  let approvalAttention = false;
   const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
   const brandWordmark = '<span class="sln-wordmark">Consultancy &amp; <span class="sln-wordmark-accent">Engineering Services</span></span>';
   function logo(placement) {
@@ -25,6 +26,8 @@
   const icons = {
     dashboard: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5.5 10v10h13V10M9 20v-6h6v6"/></svg>',
     assignments: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 4V2h6v2M9 10h6M9 14h6"/></svg>',
+    requests: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12 6 5h12l3 7v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 12h5l2 3h4l2-3h5M9 8.5h6"/></svg>',
+    approvals: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 20 6v5.7c0 4.4-3.4 7.8-8 9.5-4.6-1.7-8-5.1-8-9.5V6zM8.5 12l2.3 2.3 4.7-4.8"/></svg>',
     practice: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v18H7zM10 7h4M10 11h5M10 15h3"/></svg>',
     institution: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 9 9-5 9 5M5 10h14M6 10v8m4-8v8m4-8v8m4-8v8M3 20h18"/></svg>',
     payment: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg>',
@@ -128,12 +131,42 @@
         <summary class="app-nav-link${assignmentActive ? " active" : ""}"><span class="app-nav-icon">${icons.assignments}</span><span class="app-nav-label">Assignments</span><span class="nav-chevron">${icons.chevron}</span></summary>
         ${assignmentSubmenu()}
       </details>
+      ${approvalNavigation()}
       ${navLink({ key: "practice", label: "Practice forms", href: "/practice" })}
       ${navLink({ key: "institutions", label: "Institutions", href: "/tasks?view=institutions" })}
       ${navLink({ key: "payments", label: "Payments", href: "/tasks?status=Completed", badge: count("Completed") })}
       ${navLink({ key: "reports", label: "Reports", href: "/tasks?status=Closed" })}
       ${navLink({ key: "settings", label: "Settings", href: "/settings/institutions", fatherOnly: true })}
     </nav>`;
+  }
+
+  function approvalNavigation() {
+    const identity = window.__VALUX_AUTH_CONTEXT__?.user;
+    if (!identity || identity.readOnly || !["employee", "father"].includes(identity.role)) return "";
+    const label = identity.role === "father" ? "My Approvals" : "My Requests";
+    const icon = identity.role === "father" ? icons.approvals : icons.requests;
+    const current = location.pathname === "/requests";
+    const description = approvalAttention ? label + " — needs attention" : label;
+    return `<a class="app-nav-link approval-nav-link${current ? " active" : ""}" href="/requests"
+      data-approval-navigation data-label="${label}" title="${description}" aria-label="${description}"${current ? ' aria-current="page"' : ""}>
+      <span class="app-nav-icon">${icon}<span class="approval-attention-dot" aria-hidden="true"${approvalAttention ? "" : " hidden"}></span></span>
+      <span class="app-nav-label">${label}</span>
+      <span class="approval-attention-label" aria-hidden="true"${approvalAttention ? "" : " hidden"}>Needs attention</span>
+    </a>`;
+  }
+
+  function setApprovalAttention(active) {
+    approvalAttention = Boolean(active);
+    const link = document.querySelector("[data-approval-navigation]");
+    if (!link) return;
+    const label = link.dataset.label;
+    link.title = approvalAttention ? label + " — needs attention" : label;
+    link.setAttribute("aria-label", link.title);
+    link.querySelectorAll(".approval-attention-label, .approval-attention-dot")
+      .forEach((indicator) => { indicator.hidden = !approvalAttention; });
+    const menu = document.querySelector(".mobile-menu-button");
+    menu?.setAttribute("aria-label", approvalAttention ? `Open application navigation — ${label} needs attention` : "Open application navigation");
+    menu?.toggleAttribute("data-approval-attention", approvalAttention);
   }
 
   function headerMarkup(report = null) {
@@ -282,7 +315,7 @@
     });
   }
 
-  window.AppShell = { install, icons, updateUser, installSidebarBackground };
+  window.AppShell = { install, icons, updateUser, installSidebarBackground, setApprovalAttention };
   window.addEventListener("sln:tasks-changed", (event) => {
     if (!event.detail?.initialDashboardSummary || !durableSummary) refreshSummary();
   });

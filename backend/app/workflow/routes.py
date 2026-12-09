@@ -12,7 +12,7 @@ from ..auth.service import AuthError
 from ..business_time import TENANT_TIME_ZONE_NAME
 from ..reference import service as reference_service
 from ..reports import service as report_service
-from . import notifications, service
+from . import approvals, notifications, service
 
 
 TASK_ACTIONS = {
@@ -28,11 +28,12 @@ TASK_ACTIONS = {
     "cancel": service.cancel,
     "reopen": service.reopen,
     "reopen-request": service.request_reopen,
+    "approval-decision": approvals.decide,
 }
 
 GET_ROUTES = {
     "/api/notifications", "/api/tasks", "/api/tasks/summary", "/api/employees",
-    "/api/institutions", "/api/valuations/eligible", "/api/estimations/eligible",
+    "/api/institutions", "/api/valuations/eligible", "/api/estimations/eligible", "/api/approvals",
 }
 
 
@@ -134,8 +135,11 @@ def handle_get(handler, path: str) -> bool:
     if path not in GET_ROUTES and not (task_match or progress_match):
         return False
     try:
-        session = auth_routes.require_full_session(handler, refresh=path != "/api/notifications")
+        session = auth_routes.require_full_session(handler, refresh=path not in {"/api/notifications", "/api/approvals"})
         options = _query(handler)
+        if path == "/api/approvals":
+            handler.send_json({"ok": True, **approvals.list_for(session, options)})
+            return True
         if path == "/api/notifications":
             handler.send_json({"ok": True, **notifications.list_for(session, options)})
             return True
@@ -156,7 +160,7 @@ def handle_get(handler, path: str) -> bool:
             handler.send_json({"ok": True, "institutions": reference_service.list_institutions(include_inactive)})
             return True
         if path == "/api/valuations/eligible":
-            handler.send_json({"ok": True, **service.eligible_valuations(options)})
+            handler.send_json({"ok": True, **service.eligible_valuations(options, session)})
             return True
         if path == "/api/estimations/eligible":
             result = service.eligible_estimations(
@@ -164,6 +168,8 @@ def handle_get(handler, path: str) -> bool:
                 options.get("search", ""), options.get("offset", "0"), options.get("limit", "20"),
                 options.get("institution", ""), options.get("status", ""),
                 options.get("period", ""), options.get("periodReference", ""),
+                include_locked=options.get("includeLocked") == "1",
+                session=session,
             )
             handler.send_json({"ok": True, **result})
             return True
@@ -178,7 +184,7 @@ def handle_get(handler, path: str) -> bool:
 
 
 def handle_post(handler, path: str) -> bool:
-    if path not in {"/api/tasks", "/api/notifications/read", "/api/payment-prompt/dismiss"} and not path.startswith(("/api/tasks/", "/api/institutions")):
+    if path not in {"/api/tasks", "/api/notifications/read", "/api/payment-prompt/dismiss", "/api/approvals", "/api/approvals/seen"} and not path.startswith(("/api/tasks/", "/api/institutions")):
         return False
     try:
         session = auth_routes.require_full_session(handler)
@@ -188,6 +194,13 @@ def handle_post(handler, path: str) -> bool:
             handler.send_json({"ok": True})
             return True
         payload = auth_routes.read_payload(handler, 256 * 1024)
+        if path == "/api/approvals/seen":
+            approvals.mark_decision_seen(session, payload)
+            handler.send_json({"ok": True})
+            return True
+        if path == "/api/approvals":
+            handler.send_json({"ok": True, "id": approvals.create(payload, session)}, 201)
+            return True
         if path == "/api/notifications/read":
             notifications.mark_read(session, payload)
             handler.send_json({"ok": True})

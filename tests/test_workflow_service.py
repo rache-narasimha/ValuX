@@ -6,6 +6,7 @@ import base64
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
+from unittest.mock import patch
 
 import psycopg
 from psycopg.rows import dict_row
@@ -13,7 +14,7 @@ from psycopg.rows import dict_row
 from backend.app.auth.config import DATABASE_URL
 from backend.app.business_time import TENANT_TIME_ZONE, tenant_today
 from backend.app.reports import service as report_service
-from backend.app.workflow import service
+from backend.app.workflow import approvals, report_locks, service
 
 
 father_id = uuid.uuid4()
@@ -148,7 +149,10 @@ try:
         valuation["id"],
         {
             "reportKey": "valuation-general", "schemaVersion": "3", "revision": draft["revision"],
-            "payload": {**draft["payload"], "values": {"test": f"{suffix}-changed"}},
+            "payload": {**draft["payload"], "values": {
+                "test": f"{suffix}-changed", "report.purpose": "Original bank valuation",
+                "report.inspection_date": today.isoformat(), "land.adopted_rate_value": "2300",
+            }},
         },
         father,
     )
@@ -171,6 +175,12 @@ try:
     original_file = valuation["latestDocx"]["id"]
     child_input = {**payload("revaluation", f"Revaluation {suffix}"), "linkedValuationId": original_code}
     assert service.eligible_valuations({"search": suffix})["items"][0]["id"] == original_code
+    initial_reval_lock = expect_error(lambda: service.create_task(child_input, father), "revaluation_recent")
+    assert initial_reval_lock.details["relatedTaskId"] == original_code
+    first_override = {"challenge": initial_reval_lock.details["challenge"], "note": "Bank requested an early revaluation."}
+    expect_error(lambda: service.create_task({**child_input, "lockOverride": {**first_override, "note": " "}}, father),
+                 "revaluation_recent")
+    child_input["lockOverride"] = first_override
     child = service.create_task(child_input, father)
     assert child["reportGroup"] == "revaluation" and child["reportKey"] == "valuation-general"
     revaluation_filter = {"group": "revaluation", "search": child["id"]}
@@ -183,6 +193,7 @@ try:
     assert child_draft["payload"]["values"] == changed["payload"]["values"]
     assert child_draft["payload"]["photos"] == [] and child_draft["payload"]["map"] is None
     assert child["payment"]["status"] == "Not Set"
+    assert any(entry["details"].get("lockKind") == "revaluation" for entry in child["activity"])
     child = service.cancel(child["id"], {"version": child["version"], "reason": "Created by Mistake"}, father)
     original_with_history = service.get_task(original_code)
     assert original_with_history["revaluations"][0]["status"] == "Cancelled"
@@ -192,6 +203,51 @@ try:
         if item["details"].get("revaluationTaskId") == child["id"]
     ]
     assert sorted(child_events) == ["cancelled", "created"]
+
+    recent_child = service.create_task(child_input, father)
+    database.execute("UPDATE app.tasks SET status = 'Completed', completed_at = clock_timestamp(), last_completed_at = clock_timestamp() WHERE id = %s",
+                     (uuid.UUID(recent_child["internalId"]),))
+    employee_reval = {**child_input, "assignee": employee["display_name"]}
+    locked = expect_error(lambda: service.create_task(employee_reval, employee), "revaluation_recent")
+    assert locked.details["eligibleOn"] == report_locks.after_months(today, 6).isoformat()
+    assert locked.details["relatedTaskId"] == recent_child["id"]
+    expect_error(lambda: service.create_task(child_input, father), "revaluation_recent")
+    linked_options = service.eligible_valuations({"search": recent_child["customerName"]}, employee)["items"]
+    assert {item["id"] for item in linked_options if item.get("eligibilityLock")} == {original_code, recent_child["id"]}
+    approval_id = approvals.create({"taskId": recent_child["id"], "kind": "revaluation", "reason": "New instructions from bank."}, employee)
+    expect_error(lambda: approvals.create({"taskId": original_code, "kind": "revaluation", "reason": "Same request."}, employee), "request_exists")
+    approvals.decide(recent_child["id"], {"version": recent_child["version"], "approvalId": approval_id,
+                                         "decision": "approved", "comment": "The bank requested it."}, father)
+    approved_reval = service.create_task({**employee_reval, "linkedValuationId": recent_child["id"]}, employee)
+    assert approved_reval["linkedValuationId"] == recent_child["id"]
+    expect_error(lambda: service.create_task(employee_reval, employee), "revaluation_recent")
+    assert approvals.list_for(employee, {"task": recent_child["id"]})["items"][0]["used"]
+    assert report_locks.after_months(datetime(2026, 8, 31, 12, tzinfo=UTC), 6).isoformat() == "2027-02-28"
+
+    loan_input = {
+        **payload("valuation-general", f"Existing loan {suffix}", employee["display_name"]),
+        "existingLoan": True, "loanReferenceId": original_code,
+        "assignedDate": (today + timedelta(days=1)).isoformat(), "dueDate": (today + timedelta(days=2)).isoformat(),
+    }
+    loan_task = service.create_task(loan_input, employee)
+    assert loan_task["loanReferenceId"] == original_code and loan_task["reportGroup"] == "valuation"
+    assert loan_task["loanReferenceArtifactId"] == original_file
+    loan_draft = report_service.get_draft(loan_task["id"], employee)
+    assert loan_draft["payload"]["values"]["report.purpose"] == "Valuation of the property for review of an existing credit facility."
+    for key, value in changed["payload"]["values"].items():
+        if key != "report.purpose":
+            assert loan_draft["payload"]["values"][key] == value
+    assert loan_draft["payload"]["photos"] == [] and loan_draft["payload"]["map"] is None
+    expect_error(lambda: service.cancel(loan_task["id"], {"version": loan_task["version"], "reason": "Created by Mistake"}, employee), "invalid_request")
+    loan_task = service.put_on_hold(loan_task["id"], {"version": loan_task["version"], "reason": "Awaiting Review", "note": "Review requested."}, employee)
+    assert any(row["kind"] == "review" and row["taskId"] == loan_task["id"] for row in approvals.list_for(father, {})["items"])
+    loan_task = service.cancel(loan_task["id"], {"version": loan_task["version"], "reason": "Created by Mistake", "note": "Bank withdrew."}, employee)
+    assert loan_task["status"] == "Cancelled"
+    assert not any(row["taskId"] == loan_task["id"] for row in approvals.list_for(father, {})["items"])
+    assert service.list_tasks({"search": loan_task["id"], "excludeCancelled": "1"}, father)["total"] == 0
+    assert service.list_tasks({"search": loan_task["id"], "status": "Cancelled"}, father)["total"] == 1
+    assert database.execute("SELECT 1 FROM app.notifications WHERE task_id = %s AND recipient_user_id = %s AND event_type = 'employee_cancelled'",
+                            (uuid.UUID(loan_task["internalId"]), father_id)).fetchone()
 
     expect_error(lambda: service.close(valuation["id"], {"version": valuation["version"]}, employee), "invalid_transition")
     valuation = service.update_payment(
@@ -277,8 +333,10 @@ try:
     assert service.list_tasks({**options, "search": past_cancelled["id"], "payment": "Overdue"}, father)["total"] == 0
     assert service.list_tasks({"search": past_cancelled["id"], "payment": "Overdue"}, father)["total"] == 0
     assert not past_cancelled["payment"]["overdue"]
-    assert service.list_tasks({"search": child["id"], "payment": "Not Set", "paymentScope": "active"}, father)["total"] == 0
-    assert service.list_tasks({"search": child["id"], "payment": "Not Set"}, father)["total"] == 1
+    scoped_not_set = service.list_tasks({"search": child["id"], "payment": "Not Set", "paymentScope": "active"}, father)["items"]
+    assert not any(item["id"] == child["id"] for item in scoped_not_set)
+    unscoped_not_set = service.list_tasks({"search": child["id"], "payment": "Not Set"}, father)["items"]
+    assert any(item["id"] == child["id"] for item in unscoped_not_set)
     valuation = service.close(valuation["id"], {"version": valuation["version"], "note": "Settled."}, employee)
     assert valuation["status"] == "Closed"
 
@@ -362,7 +420,16 @@ try:
     assert emp_task["status"] == "Completed"
     ceo_notifs = database.execute("SELECT event_type FROM app.notifications WHERE task_id = %s AND recipient_user_id = %s", (uuid.UUID(emp_task["internalId"]), father_id)).fetchall()
     assert any(row["event_type"] == "reopen_request" for row in ceo_notifs)
-    emp_task = service.reopen(emp_task["id"], {"version": emp_task["version"], "note": "CEO approved reopen request."}, father)
+    pending_reopen = approvals.list_for(employee, {"task": emp_task["id"]})["items"][0]
+    expect_error(lambda: approvals.decide(emp_task["id"], {"approvalId": pending_reopen["id"], "decision": "approved",
+                                                         "comment": "I approve", "version": emp_task["version"]}, employee), "forbidden")
+    emp_task = approvals.decide(emp_task["id"], {"approvalId": pending_reopen["id"], "decision": "rejected",
+                                                "comment": "Please include the new bank instruction.", "version": emp_task["version"]}, father)
+    assert emp_task["status"] == "Completed"
+    emp_task = service.request_reopen(emp_task["id"], {"version": emp_task["version"], "note": "Bank confirmed the correction in writing."}, employee)
+    pending_reopen = next(row for row in approvals.list_for(employee, {"task": emp_task["id"]})["items"] if row["status"] == "pending")
+    emp_task = approvals.decide(emp_task["id"], {"approvalId": pending_reopen["id"], "decision": "approved",
+                                                "comment": "CEO approved reopen request.", "version": emp_task["version"]}, father)
     assert emp_task["status"] == "In Progress"
     emp_draft3 = report_service.save_draft(
         emp_task["id"], {"reportKey": "valuation-general", "schemaVersion": "3", "revision": emp_draft2["revision"], "payload": {"values": {"test": f"{suffix}-3"}}}, employee,
@@ -434,6 +501,17 @@ try:
         },
     )["task"]
     estimation = service.complete(estimation["id"], {"version": estimation["version"], "note": "Estimate completed."}, father)
+    repeat_input = {
+        **payload("estimation", f"Estimate {suffix}", employee["display_name"]),
+        "assignedDate": (today + timedelta(days=1)).isoformat(), "dueDate": (today + timedelta(days=2)).isoformat(),
+    }
+    expect_error(lambda: service.create_task(repeat_input, employee), "estimation_recent")
+    repeat_approval = approvals.create({**repeat_input, "taskId": estimation["id"], "kind": "estimation",
+                                       "reason": "Revised instructions for the same work."}, employee)
+    estimation = approvals.decide(estimation["id"], {"approvalId": repeat_approval, "decision": "approved",
+                                                     "comment": "Proceed with the revised instructions.", "version": estimation["version"]}, father)
+    assert service.create_task(repeat_input, employee)["id"] != estimation["id"]
+    expect_error(lambda: service.create_task(repeat_input, employee), "estimation_recent")
 
     candidates = service.eligible_estimations("completion", today.isoformat())
     assert any(item["id"] == estimation["id"] for item in candidates["items"])
@@ -461,7 +539,56 @@ try:
     assert linked_reports[0]["progressSummary"]["reportType"] == "completion"
     expect_error(lambda: service.progress_reports_for(valuation["id"]), "invalid_request")
     stored_keys = [row["storage_key"] for row in database.execute("SELECT storage_key FROM app.stored_files WHERE created_by_user_id = %s", (father_id,)).fetchall()]
-    progress = service.create_task(payload("progress", f"Estimate {suffix}", linked=estimation["id"]), father)
+    first_progress = payload("progress", f"Estimate {suffix}", linked=estimation["id"])
+    first_lock = expect_error(lambda: service.create_task(first_progress, father), "progress_recent")
+    assert first_lock.details["relatedTaskId"] == estimation["id"]
+    assert first_lock.details["eligibleOn"] == report_locks.after_months(today, 2).isoformat()
+    eligibility_day = report_locks.after_months(today, 2)
+    with patch.object(report_locks, "tenant_today", return_value=eligibility_day):
+        source_row = service._task_row(database, estimation["id"])
+        assert report_locks.progress_lock(database, source_row, eligibility_day) is None
+        assert report_locks.progress_lock(database, source_row, eligibility_day - timedelta(days=1))
+    with patch.object(report_locks, "tenant_today", return_value=eligibility_day - timedelta(days=1)):
+        assert report_locks.progress_lock(database, source_row, eligibility_day)
+    employee_progress = {**first_progress, "assignee": employee["display_name"]}
+    expect_error(lambda: service.create_task({**employee_progress, "lockOverride": {
+        "challenge": first_lock.details["challenge"], "note": "An employee cannot override.",
+    }}, employee), "progress_recent")
+    progress_request = {"taskId": estimation["id"], "kind": "progress",
+                        "assignedDate": first_progress["assignedDate"], "reason": "Bank asked for an early inspection."}
+    progress_approval = approvals.create(progress_request, employee)
+    assert approvals.list_for(father, {"request": progress_approval})["items"][0]["status"] == "pending"
+    assert approvals.list_for(employee, {"group": "attention", "request": progress_approval})["items"] == []
+    pending_item = service.eligible_estimations("progress", first_progress["assignedDate"], search=estimation["id"],
+                                                include_locked=True, session=employee)["items"][0]
+    assert pending_item["eligibilityLock"]["pending"]
+    expect_error(lambda: approvals.create(progress_request, employee), "request_exists")
+    estimation = approvals.decide(estimation["id"], {"approvalId": progress_approval, "decision": "rejected",
+                                                     "comment": "Need the bank letter.", "version": estimation["version"]}, father)
+    expect_error(lambda: service.create_task(employee_progress, employee), "progress_recent")
+    rejected = approvals.list_for(employee, {"request": progress_approval})
+    assert rejected["new"] >= 1 and not rejected["items"][0]["seen"]
+    assert approvals.list_for(employee, {"group": "attention", "request": progress_approval})["items"] == rejected["items"]
+    assert any(item["id"] == progress_approval for item in approvals.list_for(father, {"group": "reviewed"})["items"])
+    approvals.mark_decision_seen(employee, {"id": progress_approval})
+    assert approvals.list_for(employee, {"request": progress_approval})["new"] == rejected["new"] - 1
+    assert approvals.list_for(employee, {"group": "attention", "request": progress_approval})["items"] == []
+    progress_approval = approvals.create({**progress_request, "reason": "Bank letter received.",
+                                         "priority": "High", "initialNote": "Prior routing note"}, employee)
+    estimation = approvals.decide(estimation["id"], {"approvalId": progress_approval, "decision": "approved",
+                                                     "comment": "Proceed with inspection.", "version": estimation["version"]}, father)
+    approved_item = service.eligible_estimations("progress", first_progress["assignedDate"], search=estimation["id"],
+                                                 include_locked=True, session=employee)["items"][0]
+    assert not approved_item.get("eligibilityLock")
+    ready = approvals.list_for(employee, {"group": "ready", "request": progress_approval})
+    assert ready["ready"] > 0 and ready["items"][0]["assignment"]["initialNote"] == "Prior routing note"
+    approvals.mark_decision_seen(employee, {"id": progress_approval})
+    assert approvals.list_for(employee, {})["ready"] == ready["ready"]
+    assert approvals.list_for(employee, {"group": "attention", "request": progress_approval})["items"][0]["seen"]
+    progress = service.create_task({**employee_progress, "approvalId": progress_approval}, employee)
+    assert approvals.list_for(employee, {"group": "history", "request": progress_approval})["items"][0]["resultTask"] == progress["id"]
+    assert approvals.list_for(employee, {"group": "attention", "request": progress_approval})["items"] == []
+    assert any(item["id"] == progress_approval and item["used"] for item in approvals.list_for(employee, {"task": estimation["id"]})["items"])
     retro_draft = {
         **completion_state, "preparationMethod": "offline", "photos": [],
         "components": [{**completion_state["components"][0], "completionPercent": 60}],
@@ -476,10 +603,22 @@ try:
     assert progress["retrospectiveReady"] and progress["ownPreparationSource"] == "retrospective"
     assert progress["preparationSource"] == "online" and progress["progressSummary"]["worksTotal"] == 60000
     progress = service.complete(progress["id"], {"version": progress["version"]}, father)
+    next_progress_input = {**payload("progress", f"Estimate {suffix}", linked=estimation["id"]),
+                           "assignedDate": (today + timedelta(days=1)).isoformat(),
+                           "dueDate": (today + timedelta(days=2)).isoformat()}
+    next_lock = expect_error(lambda: service.create_task(next_progress_input, father), "progress_recent")
+    assert next_lock.details["relatedTaskId"] == progress["id"]
+    preview_row = service.eligible_estimations("progress", next_progress_input["assignedDate"], search=estimation["id"], include_locked=True)["items"][0]
+    assert preview_row["eligibilityLock"]["eligibleOn"] == report_locks.after_months(today, 2).isoformat()
     database.execute("UPDATE app.tasks SET completed_at=NOW()-INTERVAL '100 days' WHERE id=%s", (uuid.UUID(progress["internalId"]),))
-    expect_error(lambda: service.reopen(progress["id"], {"version": progress["version"], "note": "Review."}, employee), "forbidden")
+    expect_error(lambda: service.reopen(progress["id"], {"version": progress["version"], "note": "Review."}, employee), "reopen_expired")
     progress = service.reopen(progress["id"], {"version": progress["version"], "note": "Review after 100 days."}, father)
     assert progress["status"] == "In Progress"
+    expect_error(lambda: service.create_task(next_progress_input, father), "progress_recent")
+    early_progress = service.create_task({**next_progress_input, "lockOverride": {
+        "challenge": next_lock.details["challenge"], "note": "CEO authorised an early loan inspection.",
+    }}, father)
+    assert any(entry["details"].get("lockKind") == "progress" for entry in early_progress["activity"])
 
     changed_completion_state = {
         **completion_state,
@@ -524,10 +663,15 @@ try:
     assert cleaned_completion["photos"] == []
     locked_estimation = service.get_task(estimation["id"])
     assert locked_estimation["completionLockedAt"]
-    expect_error(
-        lambda: service.create_task(payload("progress", f"Estimate {suffix}", linked=estimation["id"]), father),
-        "estimation_locked",
-    )
+    for selection in ("progress", "completion"):
+        locked = service.eligible_estimations(selection, today.isoformat(), search=estimation["id"], include_locked=True)["items"][0]
+        assert locked["eligibilityLock"]["code"] == "estimation_locked"
+        assert locked["eligibilityLock"]["relatedTaskId"] == completion["id"]
+    permanent = expect_error(lambda: service.create_task({**first_progress, "lockOverride": {
+        "challenge": first_lock.details["challenge"], "note": "An old override cannot bypass Completion.",
+    }}, father), "estimation_locked")
+    assert permanent.details["relatedTaskId"] == completion["id"] and "challenge" not in permanent.details
+    expect_error(lambda: approvals.create(progress_request, employee), "estimation_locked")
     completion = service.reopen(completion["id"], {"version": completion["version"], "note": "Correction only."}, father)
     expect_error(
         lambda: service.create_task(payload("progress", f"Estimate {suffix}", linked=estimation["id"]), father),

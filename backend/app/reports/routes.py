@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
+from subprocess import SubprocessError
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, unquote, urlparse
 
 from ..auth import routes as auth_routes
@@ -16,6 +19,32 @@ def _error(handler, error: Exception) -> None:
         return
     handler.log_error("Report data request failed: %s", type(error).__name__)
     handler.send_json({"ok": False, "error": "The report data service encountered an unexpected error."}, 500)
+
+
+def _send_retained_preview(handler, task_code):
+    from ..web.handler import convert_document_bytes_to_pdf
+
+    record = service.retained_preview_file(task_code)
+    suffix = record["path"].suffix.lower()
+    content = record.get("data")
+    try:
+        if suffix == ".pdf":
+            if content is None:
+                content = record["path"].read_bytes()
+        elif suffix in {".docx", ".xlsx"}:
+            with TemporaryDirectory(prefix="valux-issued-preview-") as temporary:
+                source = Path(temporary) / f"issued-report{suffix}"
+                source.write_bytes(record["path"].read_bytes() if content is None else content)
+                content = convert_document_bytes_to_pdf(source)
+        else:
+            raise service.ReportDataError("This report file format cannot be previewed.", 422, "preview_unavailable")
+    except (OSError, RuntimeError, SubprocessError) as error:
+        handler.log_error("Issued preview conversion failed: %s", type(error).__name__)
+        raise service.ReportDataError("The issued report could not be opened as a PDF preview.", 503, "preview_unavailable") from error
+    if not content.startswith(b"%PDF-"):
+        raise service.ReportDataError("The stored report is not a valid PDF preview.", 422, "preview_unavailable")
+    handler.send_file(Path("issued-report.pdf"), cache="private, no-store", data=content,
+                      headers=[("Content-Disposition", 'inline; filename="issued-report.pdf"')])
 
 
 def handle_get(handler, path: str) -> bool:
@@ -50,10 +79,17 @@ def handle_get(handler, path: str) -> bool:
     draft_match = re.fullmatch(r"/api/tasks/([^/]+)/draft", path)
     file_match = re.fullmatch(r"/api/tasks/([^/]+)/draft-files/([^/]+)", path)
     artifact_match = re.fullmatch(r"/api/tasks/([^/]+)/artifacts/([^/]+)/download", path)
-    if not (draft_match or file_match or artifact_match):
+    retained_match = re.fullmatch(r"/api/tasks/([^/]+)/retained-preview", path)
+    if not (draft_match or file_match or artifact_match or retained_match):
         return False
     try:
         session = auth_routes.require_full_session(handler)
+        force_download = (parse_qs(urlparse(handler.path).query).get("download") or [""])[-1] == "1"
+        if retained_match:
+            if session.get("read_only") and force_download:
+                raise AuthError("Read-only monitor accounts can preview only and cannot download files.", 403, "forbidden")
+            _send_retained_preview(handler, unquote(retained_match.group(1)))
+            return True
         if draft_match:
             draft = service.get_draft(unquote(draft_match.group(1)), session)
             handler.send_json({"ok": True, "draft": draft})
@@ -63,7 +99,6 @@ def handle_get(handler, path: str) -> bool:
             handler.send_file(record["path"], cache="private, no-store", data=record.get("data"))
             return True
         record = service.artifact_file(unquote(artifact_match.group(1)), artifact_match.group(2), session)
-        force_download = (parse_qs(urlparse(handler.path).query).get("download") or [""])[-1] == "1"
         if session.get("read_only") and (force_download or record["artifactType"] != "preview_pdf"):
             raise AuthError("Read-only monitor accounts can preview only and cannot download files.", 403, "forbidden")
         disposition = "inline" if record["artifactType"] == "preview_pdf" and not force_download else "attachment"

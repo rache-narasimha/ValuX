@@ -442,6 +442,8 @@ try:
     )["task"]
     assert estimation["reportFresh"] is True
     estimation = workflow.complete(estimation["id"], {"version": estimation["version"], "note": "Estimate verified."}, father)
+    database.execute("UPDATE app.tasks SET last_completed_at = NOW() - INTERVAL '3 months' WHERE task_code = %s",
+                     (estimation["id"],))
     progress = workflow.create_task(task_payload("progress", f"Estimate {suffix}", linked=estimation["id"]), father)
     assert progress["linkedEstimationSnapshotId"] == estimation["estimationSummary"]["snapshotId"]
     assert progress["estimationSummary"]["components"][0]["label"] == "Ground Floor"

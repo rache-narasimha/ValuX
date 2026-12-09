@@ -1,6 +1,26 @@
 /** Shared notifications and human-activity session refresh. Polling never extends idle time. */
 (function () {
   "use strict";
+  const detail = request => "/requests?" + new URLSearchParams({ request: request.id });
+  function destination(request, ceo) {
+    const task = "/tasks/detail?" + new URLSearchParams({ id: request.taskId });
+    if (ceo) return request.kind === "review" ? task + "#open-report" : detail(request);
+    if (request.resultTask) return "/tasks/detail?" + new URLSearchParams({ id: request.resultTask });
+    if (request.status === "approved" && request.kind === "reopen") return task + "&decision=" + request.id;
+    if (request.status === "approved" && !request.used && !request.blocked) {
+      return "/tasks/new?" + new URLSearchParams({ approval: request.id, source: request.taskId });
+    }
+    return detail(request);
+  }
+  function stateLabel(r) {
+    if (r.kind === "review") return "Awaiting CEO review";
+    if (r.status === "pending") return "Awaiting CEO approval";
+    if (r.status === "rejected") return "Rejected";
+    if (r.kind === "reopen") return "Approved · Task reopened";
+    if (r.used) return "Assignment created";
+    return r.blocked ? "Estimate permanently locked" : "Approved · Ready to continue";
+  }
+  window.ApprovalRouting = { detail, destination, stateLabel };
   function install() {
     const bell = document.querySelector(".notification-bell");
     if (!bell || !window.BusinessApi) return;
@@ -10,7 +30,10 @@
     const badge = bell.querySelector(".notification-count");
     const feedback = panel.querySelector(".notification-feedback");
     const readAll = panel.querySelector("[data-notifications-read-all]");
+    const identity = window.__VALUX_AUTH_CONTEXT__?.user;
+    const ceo = identity?.role === "father" && !identity.readOnly;
     let items = [], loading = null, unread = 0;
+    let approvalsLoading = null;
     const shownUnread = new Set();
     function renderBadge() {
       badge.hidden = !unread;
@@ -27,6 +50,49 @@
       if (!panel.hidden) rememberShownNotifications();
       renderBadge();
       ValuxUI.paintNotifications(list, items, window.ValuxTime?.timeZone || "Asia/Kolkata");
+    }
+    let lastChange = new Date().toISOString();
+    function updateAttention(payload) {
+      window.AppShell?.setApprovalAttention(payload.pending > 0);
+      const dashboard = document.getElementById("approval-dashboard");
+      if (dashboard) {
+        dashboard.hidden = !payload.pending;
+        dashboard.textContent = ceo ? `My Approvals · ${payload.pending} awaiting review`
+          : [payload.ready && `${payload.ready} ready to continue`, payload.new && `${payload.new} new decisions`].filter(Boolean).join(" · ");
+        dashboard.href = "/requests";
+      }
+      const latest = payload.items[0];
+      if (!latest || Date.parse(latest.changedAt) <= Date.parse(lastChange)) return;
+      const changed = payload.items.filter(r => Date.parse(r.changedAt) > Date.parse(lastChange)
+        && (ceo || (r.status !== "pending" && !r.seen)));
+      lastChange = latest.changedAt;
+      if (!changed.length) return;
+      const r = changed[0];
+      document.getElementById("approval-toast")?.remove();
+      const toast = document.createElement("div");
+      toast.id = "approval-toast";
+      toast.setAttribute("role", "status");
+      const link = document.createElement("a");
+      link.textContent = changed.length > 1 ? `${changed.length} approval updates · ${ceo ? "My Approvals" : "My Requests"}`
+        : ceo ? `${r.requester || r.customer} · ${r.label} · Review`
+        : `${stateLabel(r)} · ${r.customer}`;
+      link.href = changed.length > 1 ? "/requests" : destination(r, ceo);
+      const dismiss = document.createElement("button");
+      dismiss.type = "button";
+      dismiss.textContent = "Dismiss";
+      dismiss.onclick = () => toast.remove();
+      toast.append(link, dismiss);
+      document.body.append(toast);
+      setTimeout(() => toast.remove(), 12000);
+    }
+
+    function loadApprovals() {
+      if ((!ceo && identity?.role !== "employee") || identity?.readOnly || approvalsLoading) return approvalsLoading;
+      approvalsLoading = BusinessApi.get("/api/approvals")
+        .then(updateAttention)
+        .catch((error) => { if (error.status === 401) window.location.assign("/auth"); })
+        .finally(() => { approvalsLoading = null; });
+      return approvalsLoading;
     }
     function load(append = false, badgeOnly = false) {
       if (loading) return loading;
@@ -83,7 +149,6 @@
       bell.setAttribute("aria-expanded", "true");
       document.querySelector(".account-menu")?.removeAttribute("open");
       rememberShownNotifications();
-      // An in-flight badge poll will not populate the panel.
       if (loading) loading.then(() => { if (!panel.hidden) load(); });
       else load();
     });
@@ -103,9 +168,24 @@
     });
     readAll.addEventListener("click", async () => { readAll.disabled = true; try { await mark(null, true); } catch (error) { feedback.textContent = error.message; readAll.disabled = false; } });
     more.addEventListener("click", () => load(true));
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-    setInterval(() => { if (!document.hidden) load(false, !panel.hidden); }, 30000);
+    function refresh() {
+      if (document.hidden) return;
+      load(false, panel.hidden);
+      loadApprovals();
+    }
+    window.addEventListener("sln:approvals-changed", async () => {
+      await approvalsLoading;
+      loadApprovals();
+    });
+    document.addEventListener("visibilitychange", refresh);
+    setInterval(refresh, 30000);
     load();
+    const query = new URLSearchParams(location.search);
+    const viewed = location.pathname === "/tasks/new" ? query.get("approval")
+      : location.pathname === "/tasks/detail" ? query.get("decision") : "";
+    if (identity?.role === "employee" && viewed) {
+      BusinessApi.post("/api/approvals/seen", { id: viewed }).catch(() => {}).finally(() => loadApprovals());
+    } else loadApprovals();
 
     let lastActivity = Date.now();
     async function active(event) {

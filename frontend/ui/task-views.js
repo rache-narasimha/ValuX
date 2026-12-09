@@ -159,16 +159,19 @@ export function paintRevaluations(host, task) {
 
 export function paintLinkedChoices(host, rows, completedDate, emptyMessage) {
   if (!rows.length) return paintEmpty(host, emptyMessage);
-  paint(host, rows.map(candidate => h("button", {
-    key: candidate.id, type: "button", class: "estimation-picker-row", "data-estimation-id": candidate.id,
-  }, [
-    h("span", [h("strong", candidate.id), h("small", `${candidate.institutionCode} · ${candidate.branch}`)]),
-    h("span", [h("strong", candidate.customerName), h("small", candidate.propertyBrief)]),
-    h("span", { class: "picker-dates" }, [
-      h("strong", `Assigned: ${WorkflowUI.date(candidate.assignedDate)}`),
-      h("small", `Completed: ${completedDate(candidate.completedAt)}`),
-      h("small", { class: "status-badge" }, candidate.status),
-    ]),
-    h("em", "Select"),
-  ])));
+  paint(host, rows.map(candidate => {
+    const lock = candidate.eligibilityLock;
+    return h("button", {
+      key: candidate.id, type: "button", class: "estimation-picker-row", "data-estimation-id": candidate.id,
+    }, [
+      h("span", [h("strong", candidate.id), h("small", `${candidate.institutionCode} · ${candidate.branch}`)]),
+      h("span", [h("strong", candidate.customerName), h("small", candidate.propertyBrief)]),
+      h("span", { class: "picker-dates" }, [
+        h("strong", `Assigned: ${WorkflowUI.date(candidate.assignedDate)}`),
+        h("small", `Completed: ${completedDate(candidate.completedAt)}`),
+        h("small", { class: "status-badge" }, candidate.status),
+      ]),
+      h("em", lock?.pending ? "Approval pending" : lock ? "Locked" : "Select"),
+    ]);
+  }));
 }

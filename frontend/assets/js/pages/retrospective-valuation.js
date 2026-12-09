@@ -296,17 +296,19 @@
   }
 
   function displayRevaluationSource(host, task) {
-    if (task?.reportGroup !== "revaluation" || !task.linkedValuationId) return;
-    const source = task.linkedValuationId;
+    const source = task?.linkedValuationId || task?.loanReferenceId;
+    if (!source) return;
+    const artifact = task.linkedValuationArtifactId || task.loanReferenceArtifactId;
     const notice = document.createElement("p");
     notice.className = "hint";
     const link = document.createElement("a");
     link.href = `/tasks/detail?id=${encodeURIComponent(source)}`;
     link.textContent = source;
     notice.append("Original valuation: ", link);
-    if (task.linkedValuationArtifactId) {
+    if (artifact) {
       const download = document.createElement("a");
-      download.href = `/api/tasks/${encodeURIComponent(source)}/artifacts/${encodeURIComponent(task.linkedValuationArtifactId)}/download`;
+      download.className = "report-file-download";
+      download.href = `/api/tasks/${encodeURIComponent(source)}/artifacts/${encodeURIComponent(artifact)}/download`;
       download.textContent = "Download source report";
       notice.append(" · ", download);
     }

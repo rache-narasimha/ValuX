@@ -331,6 +331,12 @@ def revaluation_inputs(database, original):
             "manual": artifact_source != "generated" or not has_manual_values}
 
 
+def loan_reference_inputs(database, original):
+    seed = revaluation_inputs(database, original)
+    seed["payload"]["values"]["report.purpose"] = "Valuation of the property for review of an existing credit facility."
+    return seed
+
+
 def query_draft(database, task_code: str, session: dict[str, Any]):
     actor = _actor(session)
     return database.execute(
@@ -1320,6 +1326,30 @@ def register_artifact(
     return result
 
 
+def _artifact_file_row(database, task_id, artifact_id):
+    return database.execute(
+        """
+        SELECT sf.*, a.artifact_type FROM app.task_artifacts a
+        JOIN app.stored_files sf ON sf.id = a.stored_file_id
+        WHERE a.id = %s AND a.task_id = %s AND sf.removed_at IS NULL
+        """,
+        (artifact_id, task_id),
+    ).fetchone()
+
+
+def retained_preview_file(task_code: str) -> dict[str, Any]:
+    """Select the issued artifact for a Completed or Closed task."""
+    with connection() as database:
+        task = _task(database, task_code)
+        if task["status"] not in {"Completed", "Closed"}:
+            raise ReportDataError("Issued previews are available for Completed and Closed reports.", 409, "invalid_transition")
+        artifact_id = task["final_artifact_id"] if task["status"] == "Closed" else task["latest_artifact_id"]
+        row = _artifact_file_row(database, task["id"], artifact_id)
+    if not row or row["artifact_type"] == "preview_pdf":
+        raise ReportDataError("This task has no retained issued report to preview.", 404, "not_found")
+    return _file_location(row, "The retained issued report is unavailable.")
+
+
 def artifact_file(task_code: str, artifact_id: str, session: dict[str, Any]) -> dict[str, Any]:
     try:
         parsed_id = uuid.UUID(artifact_id)
@@ -1327,14 +1357,7 @@ def artifact_file(task_code: str, artifact_id: str, session: dict[str, Any]) -> 
         raise ReportDataError("Report file not found.", 404, "not_found") from error
     with connection() as database:
         task = _task(database, task_code)
-        row = database.execute(
-            """
-            SELECT sf.*, a.artifact_type FROM app.task_artifacts a
-            JOIN app.stored_files sf ON sf.id = a.stored_file_id
-            WHERE a.id = %s AND a.task_id = %s AND sf.removed_at IS NULL
-            """,
-            (parsed_id, task["id"]),
-        ).fetchone()
+        row = _artifact_file_row(database, task["id"], parsed_id)
     if not row:
         raise ReportDataError("Report file not found.", 404, "not_found")
     location = _file_location(row, "The stored report file is unavailable.")
@@ -1342,8 +1365,10 @@ def artifact_file(task_code: str, artifact_id: str, session: dict[str, Any]) -> 
 
 
 def _revaluation_pins_artifact(database, artifact_id):
-    return database.execute("SELECT 1 FROM app.tasks WHERE linked_valuation_artifact_id=%s LIMIT 1",
-                            (artifact_id,)).fetchone() is not None
+    return database.execute(
+        "SELECT 1 FROM app.tasks WHERE linked_valuation_artifact_id = %s OR loan_reference_artifact_id = %s LIMIT 1",
+        (artifact_id, artifact_id),
+    ).fetchone() is not None
 
 
 def remove_latest_artifact(task_code: str, session: dict[str, Any]) -> dict[str, Any]:

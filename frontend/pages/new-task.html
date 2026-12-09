@@ -17,6 +17,7 @@
     </header>
     <main class="page-frame narrow-page">
       <section class="page-intro"><p class="eyebrow">Work intake</p><h1>Create new assignment</h1><p>Create the work task first. Report fields and payment information remain separate.</p></section>
+      <div id="report-approval-feedback" class="request-callout" role="status" hidden></div>
       <form id="new-task-form" class="workflow-form">
         <section class="form-section">
           <div class="form-section-heading"><span>1</span><div><h2>Institution</h2><p>Select the assigning bank or NBFC and branch.</p></div></div>
@@ -38,6 +39,10 @@
           <div class="form-grid">
             <div class="field"><label class="required" for="report-type">Report type</label><select id="report-type" required><option value="">Select report type</option><option value="valuation">Valuation</option><option value="revaluation">Re-Valuation</option><option value="estimation">Estimation</option><option value="progress">Progress report</option><option value="completion">Completion report</option></select></div>
             <div class="field" id="valuation-type-wrap" hidden><label class="required" for="valuation-type">Valuation type</label><select id="valuation-type"><option value="">Select valuation type</option><option value="general">General property valuation</option><option value="agricultural">Agricultural land valuation</option></select></div>
+            <div class="field full" id="existing-loan-wrap" hidden>
+              <label for="existing-loan">Is this for a top-up, overdraft (OD), or enhancement of an existing loan?</label>
+              <select id="existing-loan"><option value="no">No</option><option value="yes">Yes</option></select>
+            </div>
             <div class="field full" id="linked-estimation-wrap" hidden>
               <label class="required" for="open-linked-estimation">Linked estimation report</label>
               <select id="linked-estimation" class="visually-hidden" tabindex="-1" aria-hidden="true"><option value="">Select a finalized estimation report</option></select>
@@ -85,6 +90,18 @@
         <div class="estimation-picker-footer"><span id="estimation-picker-count">0 eligible estimates</span><button id="estimation-picker-more" class="secondary" type="button" hidden>Load more</button><button class="secondary" type="button" data-close-estimation-picker>Cancel</button></div>
       </section>
     </div>
+    <dialog id="report-approval-dialog" class="workflow-dialog payment-dues-dialog" aria-labelledby="report-approval-title">
+      <div class="dialog-heading"><div>
+        <h2 id="report-approval-title">Report eligibility</h2>
+        <p id="report-approval-context"></p>
+        <a id="report-approval-source" target="_blank" rel="noopener"></a>
+      </div></div>
+      <form id="report-approval-form" class="stack-form">
+        <div class="field" id="report-approval-note"><label for="report-approval-reason">Work note</label><textarea id="report-approval-reason" required autofocus></textarea></div>
+        <p id="report-approval-error" class="form-error" role="alert" hidden></p>
+        <div class="dialog-actions"><button type="button" id="report-approval-close" class="secondary">Cancel</button><button type="submit" id="report-approval-submit" class="primary">Send request</button></div>
+      </form>
+    </dialog>
     <script src="/assets/js/core/business-api.js"></script>
     <script src="/assets/js/core/time.js"></script>
     <script src="/assets/js/components/report-calculator.js"></script>

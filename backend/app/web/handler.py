@@ -473,6 +473,7 @@ class Handler:
                 "/": PAGES_DIR / "index.html",
                 "/tasks": PAGES_DIR / "tasks.html",
                 "/tasks/": PAGES_DIR / "tasks.html",
+                "/requests": PAGES_DIR / "requests.html",
                 "/tasks/new": PAGES_DIR / "new-task.html",
                 "/tasks/new/": PAGES_DIR / "new-task.html",
                 "/tasks/detail": PAGES_DIR / "task.html",

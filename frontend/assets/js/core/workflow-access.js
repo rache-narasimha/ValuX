@@ -45,7 +45,9 @@
       reopenTask: !readOnly && Boolean(task && (user.role === "father" ? window.TaskStore?.canReopen(task, undefined, "father") : ownsTask && window.TaskStore?.canReopen(task, undefined, "employee"))),
       requestReopen: !readOnly && user.role === "employee" && ownsTask && Boolean(task && task.status === "Completed" && window.TaskStore && !window.TaskStore.canReopen(task, undefined, "employee")),
       downloadFinalReport: !readOnly && Boolean(task && task.status === "Closed" && window.TaskStore?.finalArtifact(task)?.url),
-      cancelTask: !readOnly && user.role === "father" && Boolean(task && !["Closed", "Cancelled"].includes(task.status)),
+      cancelTask: !readOnly && Boolean(task && (user.role === "father"
+        ? !["Closed", "Cancelled"].includes(task.status)
+        : user.role === "employee" && user.databaseId && task.assigneeId === user.databaseId && ["In Progress", "On Hold"].includes(task.status))),
       openReport: Boolean(task && (["Completed", "Closed"].includes(task.status) || task.assignee && ["In Progress", "On Hold"].includes(task.status) && (user.role === "father" || ownsTask))),
       assignUnassigned: !readOnly && Boolean(task && task.status === "Unassigned"),
       transferTask: !readOnly && Boolean(task && ["In Progress", "On Hold"].includes(task.status)),

@@ -8,11 +8,13 @@ from contextlib import contextmanager
 from datetime import timedelta
 from io import BytesIO
 import json
+import re
 import shutil
 import uuid
 from urllib.parse import urlsplit
 
 from PIL import Image
+from docx import Document
 import psycopg
 from psycopg.rows import dict_row
 
@@ -153,8 +155,8 @@ def _savepoint(callback):
         database.execute("RELEASE SAVEPOINT ro_test_sp")
 
 
-def _png_data_url() -> str:
-    image = Image.new("RGB", (48, 36), "#2e6b4f")
+def _png_data_url(color="#2e6b4f") -> str:
+    image = Image.new("RGB", (48, 36), color)
     out = BytesIO()
     image.save(out, format="PNG")
     return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
@@ -280,6 +282,7 @@ try:
     task_code = active_task["id"]
     task_uuid = database.execute("SELECT id FROM app.tasks WHERE task_code = %s", (task_code,)).fetchone()["id"]
     img_url = _png_data_url()
+    map_url = _png_data_url("#5c496e")
     draft_values = _minimal_general_values(active_task["institutionName"], active_task["branch"])
     saved = report_service.save_draft(
         task_code,
@@ -290,7 +293,7 @@ try:
             "payload": {
                 "values": draft_values,
                 "photos": [{"name": "site.png", "data": img_url, "title": "Front View"}],
-                "map": {"name": "map.png", "data": img_url},
+                "map": {"name": "map.png", "data": map_url},
                 "floorCount": 1,
                 "documentCount": 1,
                 "preparationMethod": "online",
@@ -311,10 +314,16 @@ try:
         preview_token="12345",
         preview_input=report_service.preview_input_fingerprint(task_code, ceo_session),
     )
+    issued_doc = Document()
+    issued_doc.add_paragraph("Issued valuation with a site photograph and map")
+    for image_url in (img_url, map_url):
+        issued_doc.add_picture(BytesIO(base64.b64decode(image_url.split(",", 1)[1])))
+    issued_content = BytesIO()
+    issued_doc.save(issued_content)
     docx_art = report_service.register_artifact(
         task_code,
         ceo_session,
-        content=b"PK\x03\x04fake-docx",
+        content=issued_content.getvalue(),
         filename=f"{task_code}.docx",
         artifact_type="valuation_docx",
         source="generated",
@@ -509,6 +518,36 @@ try:
     after_artifacts = database.execute("SELECT COUNT(*) AS c FROM app.task_artifacts WHERE task_id = (SELECT id FROM app.tasks WHERE task_code = %s)", (task_code,)).fetchone()["c"]
     after_revisions = database.execute("SELECT COUNT(*) AS c FROM app.report_revisions WHERE task_id = (SELECT id FROM app.tasks WHERE task_code = %s)", (task_code,)).fetchone()["c"]
     assert before_artifacts == after_artifacts and before_revisions == after_revisions
+
+    retained_url = f"/api/tasks/{task_code}/retained-preview"
+    assert client.get(retained_url, cookies=mon_cookies).status_code == 409
+    # The completed report stays viewable even after its separate draft media has been removed.
+    active_task = workflow_service.get_task(task_code)
+    active_task = workflow_service.assign(task_code, {
+        "version": active_task["version"], "assignee": ceo_login, "note": "Transfer for issued preview test.",
+    }, ceo_session)
+    active_task = workflow_service.complete(task_code, {"version": active_task["version"], "note": "Issued."}, ceo_session)
+    emp_token = auth_service.create_session(uuid.UUID(emp_pub["id"]), "full", None, "127.0.0.1", "monitor-test")
+    emp_cookies = {SESSION_COOKIE: emp_token, CSRF_COOKIE: csrf}
+    retained_draft = client.get(f"/api/tasks/{task_code}/draft", cookies=emp_cookies).json()["draft"]
+    assert retained_draft["readOnly"] and not retained_draft["payload"]["photos"] and not retained_draft["payload"]["map"]
+    assert client.get(retained_url).status_code == 401
+    assert client.get(retained_url + "?download=1", cookies=mon_cookies).status_code == 403
+    for cookies in (emp_cookies, ceo_cookies, mon_cookies):
+        issued_preview = client.get(retained_url, cookies=cookies)
+        assert issued_preview.status_code == 200, issued_preview.text
+        assert issued_preview.headers["content-type"] == "application/pdf"
+        assert issued_preview.headers["content-disposition"].startswith("inline")
+        assert issued_preview.headers["cache-control"] == "private, no-store"
+        assert len(re.findall(rb"/Subtype\s*/Image", issued_preview.content)) >= 2
+    active_task = workflow_service.update_payment(task_code, {
+        "version": active_task["version"], "agreed": 1000, "received": 1000,
+    }, ceo_session)
+    closed = workflow_service.close(task_code, {"version": active_task["version"]}, ceo_session)
+    assert closed["status"] == "Closed"
+    assert client.get(retained_url, cookies=mon_cookies).status_code == 200
+    assert database.execute("SELECT count(*) AS c FROM app.task_artifacts WHERE task_id = %s", (task_uuid,)).fetchone()["c"] == after_artifacts
+    assert database.execute("SELECT count(*) AS c FROM app.report_revisions WHERE task_id = %s", (task_uuid,)).fetchone()["c"] == after_revisions
 
     print("PASS: read-only Monitor account enforces preview-only access and blocks all downloads/mutations")
 finally:

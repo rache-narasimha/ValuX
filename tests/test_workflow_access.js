@@ -27,13 +27,13 @@ const executive = accessFor({
   initials: "KS", roleLabel: "CEO", email: "ceo@valux.test",
 });
 const employee = accessFor({
-  role: "employee", name: "Lavakumar", userId: "lavk0401",
+  id: "employee-database-id", role: "employee", name: "Lavakumar", userId: "lavk0401",
   initials: "L", roleLabel: "Employee", email: "employee@valux.test",
 });
 
-const assigned = { reportGroup: "valuation", assignee: "Lavakumar", status: "In Progress", reportGeneratedAt: "2026-10-18T00:00:00Z" };
-const anotherEmployee = { ...assigned, assignee: "K. Sivaprasad" };
-const unassigned = { ...assigned, assignee: "", status: "Unassigned" };
+const assigned = { reportGroup: "valuation", assignee: "Lavakumar", assigneeId: "employee-database-id", status: "In Progress", reportGeneratedAt: "2026-10-18T00:00:00Z" };
+const anotherEmployee = { ...assigned, assignee: "K. Sivaprasad", assigneeId: "ceo-database-id" };
+const unassigned = { ...assigned, assignee: "", assigneeId: "", status: "Unassigned" };
 const completed = { ...assigned, status: "Completed" };
 const closed = { ...assigned, status: "Closed" };
 const monitor = accessFor({
@@ -64,7 +64,11 @@ assert.equal(employee.can("completeTask", assigned), true);
 assert.equal(employee.can("closeTask", completed), true);
 assert.equal(employee.can("updatePayment", completed), true);
 assert.equal(employee.can("updatePayment", closed), false);
-assert.equal(employee.can("cancelTask", assigned), false);
+assert.equal(employee.can("cancelTask", assigned), true);
+assert.equal(employee.can("cancelTask", { ...assigned, status: "On Hold" }), true);
+assert.equal(employee.can("cancelTask", anotherEmployee), false);
+assert.equal(employee.can("cancelTask", completed), false);
+assert.equal(employee.can("cancelTask", closed), false);
 assert.equal(employee.can("reopenTask", closed), false);
 for (const terminal of [completed, closed, {...completed, assignee: "K. Sivaprasad"}]) {
   assert.equal(employee.can("openReport", terminal), true);

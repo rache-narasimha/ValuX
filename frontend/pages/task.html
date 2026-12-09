@@ -32,6 +32,12 @@
               <div class="section-heading"><h2 id="revaluation-links-title"></h2></div>
               <div id="revaluation-links-list"></div>
             </article>
+            <article class="work-card" id="assignment-approvals" hidden>
+              <div class="section-heading"><h2>Approval requests</h2></div>
+              <div id="assignment-approval-list"></div>
+              <button class="secondary" type="button" id="assignment-approval-more" hidden>Load more requests</button>
+              <p id="assignment-approval-error" class="form-error" role="alert" hidden></p>
+            </article>
             <article class="work-card" id="activity-card">
               <div class="section-heading"><div><h2><span class="app-inline-icon" data-app-icon="activity" aria-hidden="true"></span>Work notes and activity</h2><p>Use this one work-note field for progress and for any action requiring context.</p></div></div>
               <form id="note-form" class="inline-form"><label for="work-note">Add work note</label><textarea id="work-note" placeholder="Record acknowledgement, routing justification, progress, ambiguity or review context"></textarea><button class="primary" type="submit">Add note</button></form>
@@ -67,7 +73,7 @@
     </main>
     <div class="workflow-modal" id="cancel-modal" hidden>
       <section class="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby="cancel-title">
-        <div class="dialog-heading"><div><h2 id="cancel-title">Cancel task</h2><p>This CEO-only action retains the complete history.</p></div><button type="button" class="modal-x" data-close-cancel aria-label="Close">×</button></div>
+        <div class="dialog-heading"><div><h2 id="cancel-title">Cancel task</h2><p id="cancel-help">The full assignment history is retained.</p></div><button type="button" class="modal-x" data-close-cancel aria-label="Close">×</button></div>
         <form id="cancel-form" class="stack-form"><div class="field"><label for="cancel-reason">Reason</label><select id="cancel-reason"></select></div><div class="field"><label for="cancel-work-note">Work note <span class="optional-label">Required for Custom</span></label><textarea id="cancel-work-note" placeholder="Explain the custom cancellation reason"></textarea></div><p id="cancel-error" class="form-error" role="alert" hidden></p><div class="dialog-actions"><button class="secondary" type="button" data-close-cancel>Keep task</button><button class="danger-button" type="submit">Cancel task</button></div></form>
       </section>
     </div>

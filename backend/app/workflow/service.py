@@ -282,6 +282,8 @@ def _task_payload(row: dict[str, Any], activities: list[dict[str, Any]] | None =
         "assignedDate": _iso(row["assigned_date"]),
         "dueDate": _iso(row["due_date"]),
         "linkedValuationId": row.get("linked_valuation_task_code") or "",
+        "loanReferenceId": row.get("loan_reference_task_code") or "",
+        "loanReferenceArtifactId": str(row["loan_reference_artifact_id"]) if row.get("loan_reference_artifact_id") else "",
         "linkedValuationArtifactId": str(row["linked_valuation_artifact_id"]) if row.get("linked_valuation_artifact_id") else "",
         "revaluationManualEntry": bool(row.get("revaluation_manual_entry")),
         "linkedEstimationId": row.get("linked_estimation_task_code") or "",
@@ -395,6 +397,7 @@ TASK_SELECT = """
     SELECT t.*, linked.task_code AS linked_estimation_task_code,
            ref_est.task_code AS reference_estimation_task_code,
            original.task_code AS linked_valuation_task_code,
+           loan_reference.task_code AS loan_reference_task_code,
            CASE WHEN t.report_group IN ('progress', 'completion') THEN linked.preparation_source ELSE t.preparation_source END AS effective_preparation_source,
            p.estimated_fee, p.agreed_fee, p.received_amount,
            p.due_date AS payment_due_date, p.updated_at AS payment_updated_at,
@@ -426,6 +429,7 @@ TASK_SELECT = """
     LEFT JOIN app.tasks linked ON linked.id = t.linked_estimation_task_id
     LEFT JOIN app.tasks ref_est ON ref_est.id = t.reference_estimation_task_id
     LEFT JOIN app.tasks original ON original.id = t.linked_valuation_task_id
+    LEFT JOIN app.tasks loan_reference ON loan_reference.id = t.loan_reference_task_id
     LEFT JOIN app.task_payments p ON p.task_id = t.id
     LEFT JOIN app.task_artifacts la ON la.id = t.latest_artifact_id
     LEFT JOIN app.stored_files lf ON lf.id = la.stored_file_id AND lf.removed_at IS NULL
@@ -478,7 +482,7 @@ def _activities(database, task_id: uuid.UUID) -> list[dict[str, Any]]:
     return [_activity_payload(row) for row in rows]
 
 
-def _activity(database, task_id: uuid.UUID, actor: dict[str, Any], event_type: str, message: str, details: dict[str, Any] | None = None, *, notification: str | None = None) -> None:
+def _activity(database, task_id: uuid.UUID, actor: dict[str, Any], event_type: str, message: str, details: dict[str, Any] | None = None, *, notification: str | None = None, recipient_id=None) -> None:
     activity_id = uuid.uuid4()
     database.execute(
         """
@@ -491,7 +495,10 @@ def _activity(database, task_id: uuid.UUID, actor: dict[str, Any], event_type: s
     if notification:
         from .notifications import record
 
-        record(database, task_id, activity_id, actor["id"], notification)
+        if recipient_id is None:
+            record(database, task_id, activity_id, actor["id"], notification)
+        else:
+            record(database, task_id, activity_id, actor["id"], notification, recipient_id=recipient_id)
 
 
 def record_ceo_change(database, task, actor, fields, *, notification="ceo_edit"):
@@ -721,7 +728,7 @@ def query_task_detail(database, task_code: str):
         JOIN app.tasks child ON
             (parent.report_group = 'estimation' AND child.linked_estimation_task_id = parent.id
                 AND child.status <> 'Cancelled')
-            OR (parent.report_group = 'valuation' AND child.linked_valuation_task_id = parent.id)
+            OR (parent.report_group IN ('valuation', 'revaluation') AND child.linked_valuation_task_id = parent.id)
         WHERE parent.task_code = %s
         ORDER BY CASE WHEN parent.report_group = 'estimation' THEN child.created_at END,
                  CASE WHEN parent.report_group = 'valuation' THEN child.created_at END DESC,
@@ -744,7 +751,7 @@ def task_detail_payload(queries) -> dict[str, Any]:
             {"id": child["task_code"], "status": child["status"], "label": child["report_key"]}
             for child in children
         ]
-    if row["report_group"] == "valuation":
+    if row["report_group"] in {"valuation", "revaluation"}:
         result["revaluations"] = [
             {"id": child["task_code"], "status": child["status"], "assignedDate": _iso(child["assigned_date"])}
             for child in children
@@ -798,6 +805,8 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
     limit = _bounded_integer(options.get("limit"), 20, 1, 100, "Use a valid task page size.")
     offset = _bounded_integer(options.get("offset"), 0, 0, 10_000_000, "Use a valid task page offset.")
     conditions: list[str] = []
+    if options.get("excludeCancelled") == "1":
+        conditions.append("t.status <> 'Cancelled'")
     params: list[Any] = []
     mappings = {
         "group": ("t.report_group = %s", options.get("group")),
@@ -937,10 +946,17 @@ def summary(group: str = "all") -> dict[str, int]:
 
 
 def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
+    from . import approvals, report_locks
+
     actor = _actor(session)
     _require_writable_actor(actor, "Read-only monitor accounts cannot create tasks.")
     report_key = _required(payload.get("reportKey"), "Select a supported report type.")
     revaluation = report_key == "revaluation"
+    loan_reference_code = _text(payload.get("loanReferenceId"))
+    if (loan_reference_code or payload.get("existingLoan") is True) and report_key != "valuation-general":
+        raise WorkflowError("Existing loan facilities can reference only a General Property Valuation.")
+    if payload.get("existingLoan") is True and not loan_reference_code:
+        raise WorkflowError("Select the prior General Property Valuation.")
     if not revaluation and report_key not in REPORTS:
         raise WorkflowError("Select a supported report type.")
     report_group, report_code = ("revaluation", "REVAL") if revaluation else REPORTS[report_key][:2]
@@ -978,19 +994,51 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
         original = None
         original_artifact = None
         seed = None
+        exception = None
+        override_note = None
+        loan_reference = None
+        loan_artifact = None
         if revaluation:
             from ..reports.service import revaluation_inputs
 
             original_code = _required(payload.get("linkedValuationId"), "Select a Completed or Closed valuation.")
+            source = _task_row(database, original_code)
+            report_locks.lock_valuation_family(database, source["id"])
             original = _task_row(database, original_code, lock=True)
-            if original["report_group"] != "valuation" or original["status"] not in {"Completed", "Closed"}:
+            if original["report_group"] not in {"valuation", "revaluation"} or original["status"] not in {"Completed", "Closed"}:
                 raise WorkflowError("Select a Completed or Closed valuation.")
             if original["institution_id"] != institution["id"]:
                 raise WorkflowError("The revaluation institution must match the linked valuation.")
+            restriction = report_locks.valuation_lock(database, original["id"])
+            if restriction:
+                exception, override_note = approvals.require_exception(database, actor, "revaluation", original, restriction, payload)
             report_key = original["report_key"]
             branch, customer, property_brief = (original[key] for key in ("branch", "customer_name", "property_brief"))
             original_artifact = original.get("final_artifact_id") if original["status"] == "Closed" else original.get("latest_artifact_id")
             seed = revaluation_inputs(database, original)
+        elif loan_reference_code:
+            from ..reports.service import loan_reference_inputs
+
+            loan_reference = _task_row(database, loan_reference_code, lock=True)
+            if (loan_reference["report_key"] != "valuation-general"
+                    or loan_reference["status"] not in {"Completed", "Closed"}
+                    or loan_reference["institution_id"] != institution["id"]):
+                raise WorkflowError("Select a Completed or Closed General Property report from the same institution.")
+            branch, customer, property_brief = (loan_reference[key] for key in ("branch", "customer_name", "property_brief"))
+            loan_artifact = loan_reference.get("final_artifact_id") if loan_reference["status"] == "Closed" else loan_reference.get("latest_artifact_id")
+            seed = loan_reference_inputs(database, loan_reference)
+
+        if report_group == "estimation":
+            recent = report_locks.recent_estimate(database, institution_code, branch, customer, property_brief)
+            if recent:
+                previous, until = recent
+                scope = f"{previous['id']}:{report_locks.estimate_scope(institution_code, branch, customer, property_brief)}"
+                restriction = {
+                    "code": "estimation_recent", "scope": scope, "eligibleOn": until.isoformat(),
+                    "relatedTaskId": previous["task_code"],
+                    "message": f"A similar estimate was completed recently. Eligible from {until:%d %b %Y}.",
+                }
+                exception, override_note = approvals.require_exception(database, actor, "estimation", previous, restriction, payload)
 
         linked = None
         linked_snapshot = None
@@ -999,12 +1047,16 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
             if not linked_code:
                 raise WorkflowError("Select a finalized estimation report.")
             linked = database.execute("SELECT * FROM app.tasks WHERE task_code = %s FOR UPDATE", (linked_code,)).fetchone()
-            if not linked or linked["report_group"] != "estimation" or linked["status"] not in {"Completed", "Closed"} or not linked["report_generated_at"]:
+            if not linked or linked["report_group"] != "estimation":
                 raise WorkflowError("Select a finalized estimation report.")
             if linked["institution_id"] != institution["id"]:
                 raise WorkflowError("The progress/completion institution must match the linked estimation report.")
-            if linked["completion_blocked_at"]:
-                raise WorkflowError("This estimation already has a Completion task that reached Completed and cannot be reused.", 409, "estimation_locked")
+            if report_group == "progress" or linked["completion_blocked_at"]:
+                restriction = report_locks.progress_lock(database, linked, assigned_date)
+                if restriction:
+                    exception, override_note = approvals.require_exception(database, actor, "progress", linked, restriction, payload)
+            if linked["status"] not in {"Completed", "Closed"} or not linked["report_generated_at"]:
+                raise WorkflowError("Select a finalized estimation report.")
             linked_snapshot = database.execute(
                 "SELECT * FROM app.estimation_snapshots WHERE estimation_task_id = %s ORDER BY snapshot_number DESC LIMIT 1",
                 (linked["id"],),
@@ -1015,6 +1067,8 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
         ref_est = None
         ref_est_snapshot = None
         ref_est_code = _text(payload.get("referenceEstimationId"))
+        if loan_reference and ref_est_code:
+            raise WorkflowError("Select only one reference when creating this assignment.")
         if ref_est_code:
             if not (report_group == "valuation" and report_key == "valuation-general"):
                 raise WorkflowError("Reference estimation reports are supported only for General Property Valuation.")
@@ -1051,7 +1105,14 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
             if not ref_est_snapshot:
                 raise WorkflowError("Select a finalized estimation report with retained component costs.")
 
+        if payload.get("approvalId"):
+            source = original or linked
+            exception = approvals.continuation(database, actor, payload["approvalId"], report_group, exception,
+                                               source["id"] if source else None,
+                                               (institution_code, branch, customer, property_brief))
         duplicate_key = _duplicate_key(report_key, institution_code, assigned_date, branch, customer, property_brief) if report_group in {"valuation", "estimation"} else None
+        if loan_reference:
+            duplicate_key += "|existing-loan"
         if duplicate_key:
             exact = database.execute(
                 "SELECT * FROM app.tasks WHERE duplicate_key = %s AND status <> 'Cancelled' ORDER BY created_at DESC LIMIT 1",
@@ -1121,12 +1182,22 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
                    VALUES (%s, %s, %s, %s, 1, %s)""",
                 (task_id, report_key, seed["schemaVersion"], Jsonb(seed["payload"]), actor["id"]),
             )
-            _revaluation_activity(database, {"linked_valuation_task_id": original["id"],
-                                            "task_code": task_code, "linked_valuation_artifact_id": original_artifact},
-                                  actor, "created")
+            if original:
+                _revaluation_activity(database, {"linked_valuation_task_id": original["id"],
+                                                "task_code": task_code, "linked_valuation_artifact_id": original_artifact},
+                                      actor, "created")
+        if loan_reference:
+            database.execute("UPDATE app.tasks SET loan_reference_task_id = %s, loan_reference_artifact_id = %s WHERE id = %s",
+                             (loan_reference["id"], loan_artifact, task_id))
+            _activity(database, task_id, actor, "note", f"Existing loan facility referenced valuation {loan_reference['task_code']}.")
+        approvals.consume(database, exception, actor, task_code)
         _activity(database, task_id, actor, "created", f'Assignment created and routed to {assignee["display_name"]}.' if assignee else "Assignment created without an assignee.", notification="assigned" if assignee else "unassigned")
         if note:
             _activity(database, task_id, actor, "note", note)
+        if override_note:
+            _activity(database, task_id, actor, "note", f"CEO exception for {override_note['relatedTaskId']}: {override_note['note']}",
+                      {"lockKind": override_note["kind"], "relatedTaskId": override_note["relatedTaskId"],
+                       "eligibleOn": override_note["eligibleOn"]})
         row = _task_row(database, task_code)
         return _task_payload(row, _activities(database, task_id))
 
@@ -1137,9 +1208,13 @@ def _mutate(task_code: str, payload: dict[str, Any], session: dict[str, Any], ac
     with connection() as database:
         # Estimation correction locks the parent before its dependants. Use the
         # same order for child actions, including Completion's permanent lock.
-        link = database.execute("SELECT linked_estimation_task_id FROM app.tasks WHERE task_code=%s", (task_code,)).fetchone()
+        link = database.execute("SELECT id, report_group, linked_estimation_task_id FROM app.tasks WHERE task_code=%s", (task_code,)).fetchone()
         if link and link["linked_estimation_task_id"]:
             database.execute("SELECT id FROM app.tasks WHERE id=%s FOR UPDATE", (link["linked_estimation_task_id"],)).fetchone()
+        if link and link["report_group"] == "revaluation":
+            from . import report_locks
+
+            report_locks.lock_valuation_family(database, link["id"])
         row = _task_row(database, task_code, lock=True)
         _check_version(row, payload.get("version"))
         action(database, row, actor, payload)
@@ -1294,7 +1369,7 @@ def complete(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -
             draft = database.execute("SELECT payload FROM app.report_drafts WHERE task_id=%s", (row["id"],)).fetchone()
             require_estimation_ready(database, row, draft["payload"] if draft else {})
         now = datetime.now(UTC)
-        _update_task(database, row["id"], "status = 'Completed', completed_at = %s, closed_at = NULL, estimation_review_required=FALSE", (now,))
+        _update_task(database, row["id"], "status = 'Completed', completed_at = %s, last_completed_at = %s, closed_at = NULL, estimation_review_required=FALSE", (now, now))
         if row["report_group"] == "estimation":
             _refresh_linked_reports(database, row, actor)
         database.execute("UPDATE app.task_payments SET due_date = COALESCE(due_date, %s), version = version + 1, updated_at = NOW() WHERE task_id = %s", (tenant_today() + timedelta(days=7), row["id"]))
@@ -1400,18 +1475,22 @@ def close(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> d
 
 def cancel(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
     def action(database, row, actor, values):
-        if actor["role"] != "father":
-            raise WorkflowError("Only the CEO can cancel this task.", 403, "forbidden")
+        employee = actor["role"] == "employee"
+        if actor["role"] != "father" and not (
+            employee and row["assignee_user_id"] == actor["id"] and row["status"] in {"In Progress", "On Hold"}
+        ):
+            raise WorkflowError("Employees can cancel only their own In Progress or On Hold assignments.", 403, "forbidden")
         reason = _required(values.get("reason"), "Select a valid cancellation reason.")
         note = _text(values.get("note"))
         if reason not in CANCELLATION_REASONS:
             raise WorkflowError("Select a valid cancellation reason.")
-        if reason == "Custom" and not note:
-            raise WorkflowError("For Custom, explain the cancellation in the work note.")
+        if (employee or reason == "Custom") and not note:
+            raise WorkflowError("Explain the cancellation in the work note.")
         if row["status"] in {"Closed", "Cancelled"}:
             raise WorkflowError("This task can no longer be cancelled.", 409, "invalid_transition")
         _update_task(database, row["id"], "status = 'Cancelled', hold_reason = NULL, cancellation_reason = %s", (reason,))
-        _activity(database, row["id"], actor, "cancelled", f"Task cancelled. Reason: {reason}.")
+        _activity(database, row["id"], actor, "cancelled", f"Task cancelled. Reason: {reason}.",
+                  notification="employee_cancelled" if employee else None)
         if note:
             _activity(database, row["id"], actor, "note", note)
         else:
@@ -1448,51 +1527,48 @@ def reopen(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> 
         else:
             raise WorkflowError("Only the CEO or assigned employee can reopen an eligible task.", 403, "forbidden")
         note = _required(values.get("note"), "Add a work note explaining why the completed or closed task is being reopened.")
-        previous = row["status"]
-        if row.get("latest_artifact_id"):
-            database.execute("UPDATE app.task_artifacts SET superseded_at = COALESCE(superseded_at, NOW()) WHERE id = %s", (row["latest_artifact_id"],))
-        _update_task(database, row["id"], "status = 'In Progress', completed_at = NULL, closed_at = NULL, reopened_at = NOW(), report_generated_at = NULL, latest_artifact_id = NULL", ())
-        _activity(database, row["id"], actor, "status", f"{previous} request reopened and returned to In Progress.")
-        _activity(database, row["id"], actor, "note", note)
-        if row["report_group"] == "estimation":
-            children = database.execute("SELECT * FROM app.tasks WHERE linked_estimation_task_id = %s AND status <> 'Cancelled' ORDER BY id FOR UPDATE", (row["id"],)).fetchall()
-            for child in children:
-                if child.get("latest_artifact_id"):
-                    database.execute("UPDATE app.task_artifacts SET stale_at=COALESCE(stale_at,NOW()), superseded_at=COALESCE(superseded_at,NOW()) WHERE id=%s", (child["latest_artifact_id"],))
-                terminal = child["status"] in {"Completed", "Closed"}
-                database.execute("UPDATE app.tasks SET status=CASE WHEN status IN ('Completed','Closed') THEN 'In Progress' ELSE status END, completed_at=NULL, closed_at=NULL, reopened_at=CASE WHEN %s THEN NOW() ELSE reopened_at END, report_generated_at=NULL, latest_artifact_id=NULL, estimation_correction_pending=TRUE, estimation_review_required=TRUE, version=version+1, updated_at=NOW() WHERE id=%s", (terminal, child["id"]))
-                database.execute("UPDATE app.report_drafts SET preview_fingerprint=NULL, preview_token=NULL, preview_artifact_id=NULL, revision=revision+1 WHERE task_id=%s", (child["id"],))
-                _activity(database, child["id"], actor, "status", "Linked estimation reopened; this report requires correction. " + note, {"estimationTask": row["task_code"], "previousStatus": child["status"]})
+        _perform_reopen(database, row, actor, note)
     return _mutate(task_code, payload, session, action)
+
+
+def _perform_reopen(database, row, actor, note):
+    previous = row["status"]
+    if row.get("latest_artifact_id"):
+        database.execute("UPDATE app.task_artifacts SET superseded_at = COALESCE(superseded_at, NOW()) WHERE id = %s", (row["latest_artifact_id"],))
+    _update_task(database, row["id"], "status = 'In Progress', completed_at = NULL, closed_at = NULL, reopened_at = NOW(), report_generated_at = NULL, latest_artifact_id = NULL", ())
+    _activity(database, row["id"], actor, "status", f"{previous} request reopened and returned to In Progress.")
+    _activity(database, row["id"], actor, "note", note)
+    if row["report_group"] == "estimation":
+        children = database.execute("SELECT * FROM app.tasks WHERE linked_estimation_task_id = %s AND status <> 'Cancelled' ORDER BY id FOR UPDATE", (row["id"],)).fetchall()
+        for child in children:
+            if child.get("latest_artifact_id"):
+                database.execute("UPDATE app.task_artifacts SET stale_at=COALESCE(stale_at,NOW()), superseded_at=COALESCE(superseded_at,NOW()) WHERE id=%s", (child["latest_artifact_id"],))
+            terminal = child["status"] in {"Completed", "Closed"}
+            database.execute("UPDATE app.tasks SET status=CASE WHEN status IN ('Completed','Closed') THEN 'In Progress' ELSE status END, completed_at=NULL, closed_at=NULL, reopened_at=CASE WHEN %s THEN NOW() ELSE reopened_at END, report_generated_at=NULL, latest_artifact_id=NULL, estimation_correction_pending=TRUE, estimation_review_required=TRUE, version=version+1, updated_at=NOW() WHERE id=%s", (terminal, child["id"]))
+            database.execute("UPDATE app.report_drafts SET preview_fingerprint=NULL, preview_token=NULL, preview_artifact_id=NULL, revision=revision+1 WHERE task_id=%s", (child["id"],))
+            _activity(database, child["id"], actor, "status", "Linked estimation reopened; this report requires correction. " + note, {"estimationTask": row["task_code"], "previousStatus": child["status"]})
 
 
 def request_reopen(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
+    from . import approvals
+
     def action(database, row, actor, values):
-        if actor["role"] != "employee" or row.get("assignee_user_id") != actor["id"]:
-            raise WorkflowError("Only the assigned employee can request a CEO reopen for this task.", 403, "forbidden")
-        if row["status"] != "Completed":
-            raise WorkflowError("Only a completed task past the employee reopen window can be submitted for CEO reopen.", 409, "invalid_transition")
-        deadline = _employee_reopen_deadline(row)
-        if deadline and tenant_today() <= deadline:
-            raise WorkflowError("You can reopen this completed task directly within 3 working days of completion.", 409, "reopen_still_allowed")
-        note = _required(values.get("note"), "Add a work note explaining why you are requesting the CEO to reopen this task.")
+        approvals.request(database, row, actor, "reopen", values)
         _update_task(database, row["id"], "status = status", ())
-        _activity(
-            database,
-            row["id"],
-            actor,
-            "status",
-            f"Reopen requested from CEO (K. Sivaprasad): {note}",
-            {"requestType": "reopen", "requestedBy": actor["login"]},
-            notification="reopen_request",
-        )
+
     return _mutate(task_code, payload, session, action)
 
 
-def eligible_valuations(options):
+def eligible_valuations(options, session=None):
+    from . import approvals, report_locks
+
     limit = _bounded_integer(options.get("limit"), 20, 1, 100, "Use a valid page size.")
     offset = _bounded_integer(options.get("offset"), 0, 0, 10_000_000, "Use a valid page offset.")
-    conditions = ["t.report_group = 'valuation'", "t.status IN ('Completed', 'Closed')"]
+    loan_reference = options.get("purpose") == "existing-loan"
+    conditions = ["t.report_group IN ('valuation', 'revaluation')", "t.status IN ('Completed', 'Closed')"]
+    if loan_reference:
+        conditions.append("t.report_key = 'valuation-general'")
+        conditions.append("EXISTS (SELECT 1 FROM app.institutions i WHERE i.id = t.institution_id AND i.active)")
     params = []
     for option, column in (("institution", "institution_code_snapshot"), ("status", "status")):
         if options.get(option):
@@ -1510,7 +1586,16 @@ def eligible_valuations(options):
         total = database.execute(f"SELECT count(*) AS count FROM app.tasks t WHERE {where}", tuple(params)).fetchone()["count"]
         rows = database.execute(f"{TASK_SELECT} WHERE {where} ORDER BY COALESCE(t.closed_at,t.completed_at) DESC NULLS LAST,t.task_code LIMIT %s OFFSET %s",
                                 (*params, limit, offset)).fetchall()
-    return {"items": [_task_payload(row) for row in rows], "total": total, "hasMore": offset + limit < total}
+        items = []
+        actor = _actor(session) if session else None
+        for row in rows:
+            item = _task_payload(row)
+            if not loan_reference:
+                restriction = report_locks.valuation_lock(database, row["id"])
+                if restriction and not approvals.approved(database, actor, "revaluation", restriction["scope"]):
+                    item["eligibilityLock"] = approvals.describe(database, actor, "revaluation", row, restriction)
+            items.append(item)
+    return {"items": items, "total": total, "hasMore": offset + limit < total}
 
 
 def eligible_estimations(
@@ -1523,24 +1608,33 @@ def eligible_estimations(
     status: str = "",
     period: str = "",
     period_reference: str = "",
+    *,
+    include_locked: bool = False,
+    session=None,
 ) -> dict[str, Any]:
+    from . import approvals, report_locks
+
     if report_key not in {"progress", "completion"}:
         raise WorkflowError("Select Progress or Completion report type.")
     assigned_date = _date(assigned_date_value, "Select a valid assigned date.")
     limit = _bounded_integer(limit, 20, 1, 50, "Use a valid estimation page size.")
     offset = _bounded_integer(offset, 0, 0, 10_000_000, "Use a valid estimation page offset.")
     conditions = [
-        "t.report_group = 'estimation'", "t.status IN ('Completed', 'Closed')",
-        "t.report_generated_at IS NOT NULL", "t.latest_artifact_id IS NOT NULL",
-        "t.completion_blocked_at IS NULL",
+        "t.report_group = 'estimation'",
         "EXISTS (SELECT 1 FROM app.estimation_snapshots s WHERE s.estimation_task_id = t.id)",
     ]
+    issued = "(t.status IN ('Completed', 'Closed') AND t.report_generated_at IS NOT NULL AND t.latest_artifact_id IS NOT NULL)"
+    conditions.append(f"({issued} OR t.completion_blocked_at IS NOT NULL)" if include_locked else issued)
     params: list[Any] = []
     if report_key == "completion":
-        conditions.append("NOT EXISTS (SELECT 1 FROM app.tasks c WHERE c.linked_estimation_task_id = t.id AND c.report_group = 'completion' AND c.status <> 'Cancelled')")
+        availability = "NOT EXISTS (SELECT 1 FROM app.tasks c WHERE c.linked_estimation_task_id = t.id AND c.report_group = 'completion' AND c.status <> 'Cancelled')"
     else:
-        conditions.append("NOT EXISTS (SELECT 1 FROM app.tasks p WHERE p.linked_estimation_task_id = t.id AND p.report_group = 'progress' AND p.assigned_date = %s AND p.status <> 'Cancelled')")
+        availability = "NOT EXISTS (SELECT 1 FROM app.tasks p WHERE p.linked_estimation_task_id = t.id AND p.report_group = 'progress' AND p.assigned_date = %s AND p.status <> 'Cancelled')"
         params.append(assigned_date)
+    if include_locked:
+        conditions.append(f"(t.completion_blocked_at IS NOT NULL OR {availability})")
+    else:
+        conditions.extend(("t.completion_blocked_at IS NULL", availability))
     if _text(search):
         conditions.append("CONCAT_WS(' ', t.task_code, t.customer_name, t.property_brief, t.institution_code_snapshot, t.institution_name_snapshot, t.branch) ILIKE %s")
         params.append(f"%{_text(search)}%")
@@ -1568,7 +1662,16 @@ def eligible_estimations(
             """,
             (*params, limit, offset),
         ).fetchall()
-    return {"total": total, "items": [_task_payload(row) for row in rows], "hasMore": offset + limit < total}
+        items = []
+        actor = _actor(session) if session else None
+        for row in rows:
+            item = _task_payload(row)
+            if report_key == "progress" or row.get("completion_blocked_at"):
+                restriction = report_locks.progress_lock(database, row, assigned_date)
+                if restriction and not approvals.approved(database, actor, "progress", restriction.get("scope")):
+                    item["eligibilityLock"] = approvals.describe(database, actor, "progress", row, restriction)
+            items.append(item)
+    return {"total": total, "items": items, "hasMore": offset + limit < total}
 
 
 def progress_reports_for(estimation_task_code: str) -> list[dict[str, Any]]:

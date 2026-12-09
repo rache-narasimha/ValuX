@@ -57,11 +57,13 @@ deferred, a separate explicit user request is required before implementation.
   be created as an unassigned task under the current implementation.
 - Employees do not see aggregate institution income, received, or outstanding
   business analytics.
-- Employees cannot cancel tasks, reopen Closed tasks or tasks assigned to
-  others, or maintain institution settings. Employees can directly reopen their
+- Employees can cancel their own In Progress or On Hold assignments with a
+  reason and required work note. Cancellation takes effect immediately and
+  notifies the writable CEO for audit. Employees cannot cancel terminal
+  assignments, reopen Closed tasks or tasks assigned to others, or maintain
+  institution settings. Employees can directly reopen their
   own assigned Completed tasks within 3 working days (Mon–Sat) of completion;
-  after 3 working days they can prompt a reopen request notifying the CEO
-  (K. Sivaprasad).
+  after 3 working days they can submit a reopen request for CEO approval.
 
 ### CEO rules
 
@@ -69,7 +71,8 @@ deferred, a separate explicit user request is required before implementation.
   it to an employee.
 - The CEO can work on any assigned report, transfer active tasks, and
   manage workflow actions.
-- The CEO alone can cancel a task.
+- The CEO can cancel eligible assignments across the firm, including
+  Completed assignments.
 - The CEO alone can reopen a Closed task (within 15 calendar days) and can reopen
   any Completed task regardless of age, including upon an employee reopen
   request notification.
@@ -116,8 +119,10 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   assignee; the CEO may edit assigned work for review or completion.
   Completed and Closed report forms are viewable read-only by users who can
   view the task, using the inputs associated with the retained artifact (the
-  final artifact for Closed). They allow section navigation and retained-file
-  download, but no editing, autosave, draft removal, upload or regeneration.
+  final artifact for Closed). They allow section navigation and inline PDF
+  preview of the issued file, including its embedded photos and maps.
+  Existing download permissions apply. Editing, autosave, draft removal,
+  upload, and regeneration remain disabled.
   Existing note/payment/reopening permissions remain separate. Removed draft
   media remains visible in the retained document. Offline reports expose only
   captured setup/component information and their retained file.
@@ -144,9 +149,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   Completed task without a deadline, or a Closed task through the fifteenth
   tenant calendar day after closure. An assigned employee may reopen their own
   Completed task within 3 working days (Mon–Sat, Sundays excluded) of the
-  completion date; after 3 working days, clicking Reopen prompts them to send a
-  reopen request (with reason) to the CEO (`K. Sivaprasad`), creating an in-app
-  notification linking to the task so the CEO can use Reopen task. Closed tasks
+  completion date. After 3 working days, clicking Reopen prompts the employee
+  to send a reason to the CEO (`K. Sivaprasad`) for approval. Closed tasks
   remain strictly CEO-only to reopen. A newly
   generated DOCX is required before completing an ordinary valuation again.
   Karur Vysya Bank requires a newly attached completed KVB XLSX; Karnataka
@@ -185,12 +189,18 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   pauses with a warning and a link to that task. The user may explicitly create
   it anyway when it is genuinely separate work. Applicant/customer name alone
   never defines a duplicate.
-- A linked estimation can have multiple Progress assignments only when their
-  assigned dates differ. It can have only one non-Cancelled Completion
-  assignment. Cancelling either task releases its applicable duplicate
-  restriction.
+- A linked estimation requires two calendar months after its completion for
+  the first Progress assignment, and two calendar months after the latest
+  Progress completion for each later one. Both the current tenant date and
+  the proposed assigned date must meet the threshold for standard creation.
+  Progress assignments must have distinct assigned dates. Reopening preserves
+  the last completion date. The early approval and CEO work-note exceptions
+  apply to the two-month restriction. Only one non-Cancelled Completion
+  assignment is allowed. Cancellation releases duplicate restrictions without
+  erasing an existing completion-based cooldown.
 - Once a linked Completion assignment has ever reached Completed, that estimation
   is permanently unavailable for any new Progress or Completion assignment.
+  The picker shows the locked estimate and its completed Completion assignment.
   Reopening the existing Completion assignment permits corrections to that
   task only; it does not release the linked estimation for another task.
 
@@ -338,8 +348,11 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   Panels stack before their content becomes cramped, with content-led chart
   heights and consistent heading/section spacing. Task-status colours match their
   distribution legend. Cancelled work appears in that distribution when present
-  so its assigned-date total agrees with category counts; finance still excludes Cancelled
-  assignments. Empty fee totals do not show a fabricated collection percentage.
+  with its own count in the Assignment Status chart and card. Institution
+  Workload, Workload by Institution Type, report category counts, Reports by
+  Type, Report Preparation, and their drill-downs and exports exclude Cancelled
+  assignments. Finance also excludes them. Empty fee totals do not show a
+  fabricated collection percentage.
 - Workload totals link to the existing task-summary page for Banks, NBFCs or
   both together, preserving the selected report group and assigned-date
   period. Aggregate summaries, task tables and exports use the same filters.
@@ -913,8 +926,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   map inputs and a generated DOCX. Offline upload qualifies with the retained
   DOCX or PDF and requires no separate media upload or preview. Only Filled
   template requires a prior template download.
-- Revaluation is a separate assignment linked to an original Completed or Closed
-  General or Agricultural Valuation. It pins the original retained report version
+- Revaluation is a separate assignment linked to a Completed or Closed
+  General or Agricultural Valuation or Revaluation. It pins the selected retained report version
   and starts with an editable copy of its saved fields, excluding photos and maps.
   It uses the original preparation method by default and offers the applicable
   valuation methods, including existing bank-specific routes. When only an
@@ -924,6 +937,22 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   a newest-first table of linked Task IDs, assignment dates, and statuses.
   It receives audit events for creation, completion, reopening,
   cancellation and closure.
+- A linked property is locked for another revaluation until six calendar
+  months after the fresh valuation or latest completed revaluation. Closing
+  or reopening a report preserves its last completion for this lock. Locked
+  reports remain visible. A CEO exception allows one new revaluation.
+- A recently completed estimate requires a CEO exception for another estimate
+  in the same institution and branch with the same applicant and substantially
+  the same recorded property and scope, until two calendar months have passed.
+  The matching assignment is shown before a user submits the exception.
+- General Property Valuation offers a Yes or No choice for top-up, overdraft
+  or enhancement of an existing loan. Yes requires a prior Completed or Closed
+  General Property report and keeps a clickable reference to the source
+  assignment and its retained version. It copies retained form inputs using
+  the Re-Valuation rules and prefills the editable Purpose of Valuation with
+  “Valuation of the property for review of an existing credit facility.”
+  Draft photos and maps are entered for the new report. When fields are
+  available only in the issued file, the form indicates manual entry.
 - A task-linked Progress/Completion preview remains approved across reloads
   while its saved details, component completion values, Karnataka Bank inputs,
   photographs, schema and template version remain unchanged. Changing a report
@@ -1001,6 +1030,34 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   Read state is durable per user; lists are bounded and load more on request.
   Closing an open panel marks the notifications it showed as read, including
   additional pages loaded during that opening.
+- The sidebar shows My Approvals for the writable CEO and My Requests for
+  employees. Pending includes approval requests and assignments On Hold
+  awaiting CEO review. Reviewed shows past approval decisions. Opening a
+  request shows the reason, source report link and, while pending, decision
+  controls. The notification bell is reserved for routine alerts.
+- Employees land on their request confirmation after submission. My Requests
+  groups requests into Needs your action, Awaiting approval and History.
+  The application stores entered assignment fields with the request. Continuing
+  restores these fields, checks eligibility again and links the resulting task.
+  Rejected requests show the decision comment and allow a revised request.
+- Visible pages poll for new actions and decisions and offer a clickable
+  in-app alert. The sidebar shows “Needs attention” (a dot on the collapsed
+  icon) for pending CEO actions, approved work ready to continue, or other
+  unseen employee decisions. Opening the list does not clear the indicator.
+  Reading a decision does not consume an approval. A completed linked
+  Completion prevents continuation.
+- Employees may submit reopen, early revaluation, early repeat-estimate and early Progress
+  requests with a reason. Each action allows one pending request per employee
+  and scope. The CEO approves or rejects with a required comment. Reopen
+  approval immediately returns the assignment to In Progress. Report
+  exceptions are single-use and are rechecked when the new assignment is
+  created. Rejection preserves the lock and allows a new request with a
+  revised reason. Decisions notify the employee and remain in task history.
+- Selecting a locked report opens a dialog with the reason, source assignment
+  and eligibility date where applicable. The dialog takes an employee's
+  request work note or a writable CEO's override work note for a timed lock.
+  CEO override notes are recorded in the new assignment. A permanent
+  Completion lock has no approval or override action.
 - Only new events create notifications, in the same transaction as task history.
   Active recipients exclude the actor: assignment/transfer to the new assignee;
   On Hold transitions and employee reopen requests (`reopen_request`) to CEOs;

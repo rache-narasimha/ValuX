@@ -12,7 +12,8 @@
   let retainedReadOnly = false;
   let initialDraft = window.__VALUX_BUSINESS_CONTEXT__?.reportDraft;
   const monitorReadOnly = () => Boolean(window.__VALUX_AUTH_CONTEXT__?.user?.readOnly || window.WorkflowAccess?.isReadOnly?.());
-  const readOnly = () => monitorReadOnly() || retainedReadOnly || Boolean(taskCode && ["Completed", "Closed"].includes(window.TaskStore?.get(taskCode)?.status));
+  const retainedTask = () => ["Completed", "Closed"].includes(window.TaskStore?.get(taskCode)?.status);
+  const readOnly = () => monitorReadOnly() || retainedReadOnly || retainedTask();
 
   function localLoad(key) {
     try { return JSON.parse(localStorage.getItem(key) || "null"); }
@@ -68,7 +69,7 @@
   }
 
   async function requestHeaders(headers = {}, options = {}) {
-    const previewOnly = Boolean(options?.preview) && monitorReadOnly();
+    const previewOnly = Boolean(options?.preview) && monitorReadOnly() && !retainedTask();
     if (readOnly() && !previewOnly) throw new Error("This retained report is read-only.");
     if (localOnly) return { ...headers,
       ...(window.BusinessApi ? { "X-CSRF-Token": await BusinessApi.csrf() } : {}),

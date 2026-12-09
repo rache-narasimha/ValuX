@@ -93,24 +93,25 @@
   }
 
   function renderWorkload(tasks) {
+    const workloadFilters = { period: selectedWorkloadPeriod, excludeCancelled: "1", institutionScope: "active" };
     const entries = InstitutionMetrics.workload(tasks, selectedWorkloadPeriod, selectedWorkloadReference);
     const groups = ["Bank", "NBFC"].map(type => {
       const rows = entries.filter(entry => entry.type === type).map(entry => ({
         ...entry, color: WorkflowUI.chartColor(entry),
-        href: buildQuery({ institution: entry.code, period: selectedWorkloadPeriod }),
+        href: buildQuery({ ...workloadFilters, institution: entry.code }),
       }));
       const count = rows.reduce((sum, entry) => sum + entry.count, 0);
-      const href = buildQuery({ view: "summary", institution: `type:${type}`, period: selectedWorkloadPeriod });
+      const href = buildQuery({ ...workloadFilters, view: "summary", institution: `type:${type}` });
       return { type, rows, count, href };
     });
     const segments = groups.map(({ type, count }) => ({
       type, count, value: count, label: type === "Bank" ? "Banks" : "NBFCs",
       color: type === "Bank" ? "#a35884" : "#8b9655",
-      href: buildQuery({ view: "summary", institution: `type:${type}`, institutionScope: "active", period: selectedWorkloadPeriod }),
+      href: buildQuery({ ...workloadFilters, view: "summary", institution: `type:${type}` }),
     }));
     const overall = document.getElementById("workload-overall-total");
     overall.textContent = `Selected Period Total: ${entries.reduce((sum, entry) => sum + entry.count, 0)} reports`;
-    overall.href = buildQuery({ view: "summary", period: selectedWorkloadPeriod });
+    overall.href = buildQuery({ ...workloadFilters, view: "summary" });
     ValuxUI.paintWorkload(document.getElementById("institution-workload"), entries, groups, segments);
     setText("workload-period-label", InstitutionMetrics.periodLabel(selectedWorkloadPeriod, selectedWorkloadReference));
   }
@@ -257,7 +258,7 @@
     }));
     ValuxUI.paintStatusChart(document.getElementById("assignment-status-chart"), segments, total);
     const mix = InstitutionMetrics.reportMix(assignedTasks).map(entry => ({
-      ...entry, href: buildQuery({ group: entry.key, period: selectedWorkloadPeriod }),
+      ...entry, href: buildQuery({ group: entry.key, period: selectedWorkloadPeriod, excludeCancelled: "1" }),
     }));
     setText("report-types-total", `Total: ${assignedTasks.length}`);
     setText("report-types-period", InstitutionMetrics.periodLabel(selectedWorkloadPeriod, selectedWorkloadReference));
@@ -266,7 +267,7 @@
 
   function renderPreparation(tasks) {
     const { methods, unrecorded } = InstitutionMetrics.preparationMix(tasks);
-    const preparationLink = key => buildQuery({ preparationSource: key, period: selectedWorkloadPeriod });
+    const preparationLink = key => buildQuery({ preparationSource: key, period: selectedWorkloadPeriod, excludeCancelled: "1" });
     ValuxUI.paintPreparation(document.getElementById("report-preparation-chart"),
       document.getElementById("report-preparation-unrecorded"), methods, unrecorded, preparationLink);
   }
@@ -380,7 +381,7 @@
     setText("closed-card-note", useStatusDates && selectedWorkloadPeriod ? "By closure date" : "Payment settled");
     setText("hold-review-count", role === "father" && summary.awaitingReview ? `${summary.awaitingReview} awaiting my review` : "Needs follow-up");
     document.getElementById("dashboard-period-summary").textContent = InstitutionMetrics.periodLabel(selectedWorkloadPeriod, selectedWorkloadReference);
-    const allPeriodTasks = myTasks(allVisibleTasks()).filter((task) => TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
+    const allPeriodTasks = myTasks(allVisibleTasks()).filter((task) => task.status !== "Cancelled" && TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
     setText("count-all", allPeriodTasks.length);
     ["valuation", "revaluation", "estimation", "progress", "completion"].forEach((group) => {
       setText(`count-${group}`, allPeriodTasks.filter((task) => task.reportGroup === group).length);
@@ -388,9 +389,10 @@
 
     renderRows("payment-tracking", paymentTasks, "Completed reports awaiting payment action will appear here.");
     renderRows("recent-activity", recent, "No recent activity matches this filter.");
-    renderDistribution(statusTasks, periodTasks);
+    const countedTasks = periodTasks.filter((task) => task.status !== "Cancelled");
+    renderDistribution(statusTasks, countedTasks);
     renderBusiness(tasks, financeTasks, role);
-    if (role === "father") renderPreparation(periodTasks);
+    if (role === "father") renderPreparation(countedTasks);
     renderPeriodControls();
     document.getElementById("view-all-recent").href = buildQuery(recentStatus ? { status: recentStatus } : {});
     document.getElementById("view-all-payments").href = buildQuery({ status: "Completed" }, { assignmentScope: role !== "father" });

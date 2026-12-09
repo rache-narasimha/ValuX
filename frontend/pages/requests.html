@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>My Requests · SLN Property Reports</title>
+    <link rel="icon" href="/assets/images/valux-monogram.png" type="image/png" />
+    <link rel="stylesheet" href="/assets/css/styles.css" />
+    <link rel="stylesheet" href="/assets/css/workflow.css" />
+    <script src="/assets/js/core/appearance.js"></script>
+    <script src="/assets/js/core/form-tab-order.js"></script>
+  </head>
+  <body class="workflow-page">
+    <header class="app-header">
+      <a class="brand" href="/" aria-label="SLN Consultancy &amp; Engineering Services dashboard"><span class="brand-mark" aria-hidden="true">SLN</span><span class="sln-wordmark">Consultancy &amp; <span class="sln-wordmark-accent">Engineering Services</span></span></a>
+      <div class="top-actions"><button class="appearance-toggle" type="button" data-appearance-toggle></button><div data-role-switcher></div><a class="quiet-link" href="/">Dashboard</a></div>
+    </header>
+    <main class="page-frame requests-page" aria-labelledby="requests-title">
+      <a class="quiet-link request-back" id="request-back" href="/requests" hidden></a>
+      <section class="page-intro"><div><h1 id="requests-title">My Requests</h1><p id="requests-description"></p></div></section>
+      <div id="request-confirmation" class="request-callout" role="status" hidden></div>
+      <nav class="request-filters" aria-label="Request views" id="request-filters"></nav>
+      <p id="request-error" class="request-callout request-error" role="alert" hidden></p>
+      <div id="request-list" aria-busy="true"></div>
+      <button class="secondary request-more" type="button" id="request-more" hidden>Load more</button>
+    </main>
+    <script src="/assets/js/core/business-api.js"></script>
+    <script src="/assets/js/core/time.js"></script>
+    <script src="/assets/js/components/report-calculator.js"></script>
+    <script src="/assets/js/core/app-shell.js"></script>
+    <script src="/assets/built/assignment-filters.js"></script>
+    <script src="/assets/js/components/account-chrome.js"></script>
+    <script src="/assets/js/core/workflow-access.js"></script>
+    <script src="/assets/js/core/institutions.js"></script>
+    <script src="/assets/js/core/task-store.js"></script>
+    <script src="/assets/js/components/employee-picker.js"></script>
+    <script src="/assets/js/components/workflow-ui.js"></script>
+    <script src="/assets/js/pages/requests.js"></script>
+  </body>
+</html>

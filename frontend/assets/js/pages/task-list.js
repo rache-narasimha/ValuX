@@ -32,6 +32,7 @@
   let summaryMode = false;
   let paymentView = "";
   let activeCollectionFilter = "";
+  const excludeCancelled = new URLSearchParams(location.search).get("excludeCancelled") === "1";
   let baseInstitutionScope = false;
   let activeInstitutionScope = false;
   let analyticsLoadPromise = null;
@@ -235,6 +236,7 @@
       ["assignedToMe", fields.assignee.value === MY_ASSIGNMENTS ? "1" : ""], ["holdReason", fields.holdReason.value],
       ["payment", selectedPaymentFilter()], ["paymentScope", paymentView ? (activeInstitutionScope ? "active" : "all") : ""],
       ["search", fields.search.value], ["limit", limit],
+      ["excludeCancelled", excludeCancelled ? "1" : ""],
       ["periodReference", periodReference],
     ]);
   }
@@ -251,6 +253,7 @@
     if (fields.preparationSource.value) parts.push(`Preparation: ${fields.preparationSource.selectedOptions[0].textContent}`);
     if (selectedPaymentFilter()) parts.push(`Payment: ${COLLECTION_FILTERS[activeCollectionFilter] || fields.payment.value}`);
     if (activeInstitutionScope) parts.push("Active institutions only");
+    if (excludeCancelled) parts.push("Excludes cancelled assignments");
     if (fields.search.value.trim()) parts.push(`Search: ${fields.search.value.trim()}`);
     return parts.length ? parts.join(" · ") : "All assignments visible to the signed-in user";
   }
@@ -487,6 +490,7 @@
     if (selectedValuationType()) params.set("valuationType", selectedValuationType());
     if (selectedDateBasis() === "status") params.set("dateBasis", "status");
     if (activeInstitutionScope) params.set("institutionScope", "active");
+    if (excludeCancelled) params.set("excludeCancelled", "1");
     if (fields.period.value) params.set("periodReference", isoDate(periodReference));
     if (fields.assignee.value === MY_ASSIGNMENTS) params.set("assignedToMe", "1");
     else if (fields.assignee.value) params.set("assignee", fields.assignee.value);

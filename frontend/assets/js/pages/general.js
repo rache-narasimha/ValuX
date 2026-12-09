@@ -851,8 +851,9 @@ async function init() {
     hasSavedDraft = Boolean(draft?.values && Object.keys(draft.values).length),
     taskValues = linkedTaskValues(),
     revaluation = currentTask()?.reportGroup === "revaluation",
+    fromPriorValuation = revaluation || Boolean(currentTask()?.loanReferenceId),
     contextReference = window.__VALUX_BUSINESS_CONTEXT__?.referenceEstimate,
-    referenceSeed = !revaluation && !ReportData.readOnly && !hasSavedDraft
+    referenceSeed = !fromPriorValuation && !ReportData.readOnly && !hasSavedDraft
       && contextReference?.taskCode && contextReference.taskCode === currentTask()?.referenceEstimationId
       ? referenceEstimateSeed(contextReference)
       : null,
@@ -861,13 +862,15 @@ async function init() {
       ...(draft?.values || {}),
       ...(ReportData.readOnly ? {} : taskValues),
     };
-  if (revaluation) {
+  if (fromPriorValuation) {
     Object.assign(initialValues, draft?.values || {});
     Object.assign(initialValues, {
       "institution.type": taskValues["institution.type"],
       "bank.name": taskValues["bank.name"],
       "bank.branch": taskValues["bank.branch"],
     });
+  }
+  if (revaluation) {
     document.title = currentTask().reportLabel;
     const title = document.querySelector(".report-shell-title strong, header h1");
     if (title) title.textContent = currentTask().reportLabel;
@@ -896,7 +899,7 @@ async function init() {
       panel = ValuxUI.valuationPanel(section.label, { "data-group": section.id });
     }
     if (section.id === "setup") {
-      if (revaluation) RetrospectiveValuation.displayRevaluationSource(panel, currentTask());
+      RetrospectiveValuation.displayRevaluationSource(panel, currentTask());
       addSubgroup(panel, "Property Classification", state.schema.setup_fields.filter((field) => field.id.startsWith("property.")));
       addSubgroup(panel, "Institution Details", state.schema.setup_fields.filter((field) => !field.id.startsWith("property.")));
       addSubgroup(

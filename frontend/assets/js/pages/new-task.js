@@ -11,6 +11,14 @@
   const reportType = document.getElementById("report-type");
   const valuationType = document.getElementById("valuation-type");
   const valuationWrap = document.getElementById("valuation-type-wrap");
+  const existingLoan = document.getElementById("existing-loan");
+  const approvalDialog = document.getElementById("report-approval-dialog");
+  const approvalReason = document.getElementById("report-approval-reason");
+  const approvalSubmit = document.getElementById("report-approval-submit");
+  const approvalClose = document.getElementById("report-approval-close");
+  let approvalTarget = null;
+  let lockOverride = null;
+  let continuationId = null;
   const linkedEstimation = document.getElementById("linked-estimation");
   const linkedEstimationWrap = document.getElementById("linked-estimation-wrap");
   const assignedDate = document.getElementById("assigned-date");
@@ -41,6 +49,7 @@
   let hasUnsavedChanges = false;
   let linkedOffset = 0;
   let linkedRows = [];
+  let linkedLoadId = 0;
   let linkedPeriodReference = ValuxTime.todayDate();
   let selectedLinkedCandidate = null;
   let linkedSearchTimer = null;
@@ -115,13 +124,17 @@
   }
 
   function isRevaluation() { return reportType.value === "revaluation"; }
-  function isOptionalValuationReference() { return reportType.value === "valuation" && valuationType.value === "general"; }
-  function needsLinkedReport() { return ["progress", "completion", "revaluation"].includes(reportType.value); }
+  function isGeneralValuation() { return reportType.value === "valuation" && valuationType.value === "general"; }
+  function isExistingLoan() { return isGeneralValuation() && existingLoan.value === "yes"; }
+  function isOptionalValuationReference() { return isGeneralValuation() && !isExistingLoan(); }
+  function needsLinkedReport() { return isExistingLoan() || ["progress", "completion", "revaluation"].includes(reportType.value); }
   function supportsLinkedPicker() { return needsLinkedReport() || isOptionalValuationReference(); }
-  function activeEligibleKey() { return isOptionalValuationReference() ? "valuation-general" : reportType.value; }
-  function linkedReportName() { return isRevaluation() ? "valuation" : "estimation"; }
+  function activeEligibleKey() {
+    return isExistingLoan() ? "existing-loan" : isOptionalValuationReference() ? "valuation-general" : reportType.value;
+  }
+  function linkedReportName() { return isRevaluation() || isExistingLoan() ? "valuation" : "estimation"; }
   function linkedRequiredMessage() {
-    return isRevaluation() ? "Select a Completed or Closed valuation before creating this assignment."
+    return isRevaluation() || isExistingLoan() ? "Select a Completed or Closed valuation before creating this assignment."
       : "Select one eligible finalized estimation report before creating this assignment.";
   }
 
@@ -129,6 +142,8 @@
     valuationWrap.hidden = reportType.value !== "valuation";
     valuationType.required = reportType.value === "valuation";
     if (reportType.value !== "valuation") valuationType.value = "";
+    document.getElementById("existing-loan-wrap").hidden = !isGeneralValuation();
+    if (!isGeneralValuation()) existingLoan.value = "no";
     const linkedReport = supportsLinkedPicker();
     const optionalReference = isOptionalValuationReference();
     linkedEstimationWrap.hidden = !linkedReport;
@@ -144,10 +159,12 @@
       }
       document.getElementById("linked-estimation-help").textContent = isRevaluation()
         ? "Choose a Completed or Closed valuation to start the Re-Valuation."
-        : optionalReference
+        : isExistingLoan()
+          ? "Choose a prior General Property report for this property."
+          : optionalReference
           ? "Optional for Under Construction valuations. Selecting an estimate pre-fills editable assignment details and Under Construction estimated component costs."
           : "Choose one finalized eligible estimation. Search and filtering are available in the selection window.";
-      clearLinkedButton.hidden = !(optionalReference && linkedEstimation.value);
+      clearLinkedButton.hidden = !((optionalReference || isExistingLoan()) && linkedEstimation.value);
     }
     else {
       linkedEstimation.value = "";
@@ -173,12 +190,13 @@
   }
 
   function selectLinkedEstimation(candidate) {
+    lockOverride = null;
     selectedLinkedCandidate = candidate || null;
     linkedEstimation.innerHTML = '<option value="">Select a finalized estimation report</option>';
     if (candidate) linkedEstimation.add(new Option(selectedEstimationLabel(candidate), candidate.id));
     linkedEstimation.value = candidate?.id || "";
     document.getElementById("linked-estimation-selection").textContent = selectedEstimationLabel(candidate);
-    clearLinkedButton.hidden = !(isOptionalValuationReference() && candidate);
+    clearLinkedButton.hidden = !((isOptionalValuationReference() || isExistingLoan()) && candidate);
     applyLinkedEstimation();
     hasUnsavedChanges = true;
   }
@@ -236,15 +254,20 @@
       timeZone: ValuxTime.timeZone, timeZoneName: "short",
     }).format(new Date(value)) : "Not recorded";
     ValuxUI.paintLinkedChoices(linkedResults, linkedRows, completedDate,
-      `No eligible ${linkedReportName()} report matches the current search and filters.`);
-    const noun = isRevaluation() ? "valuation" : "estimate";
-    document.getElementById("estimation-picker-count").textContent = `${total} eligible ${noun}${total === 1 ? "" : "s"}`;
+      `No ${linkedReportName()} report matches the current search and filters.`);
+    const noun = linkedReportName() === "valuation" ? "valuation" : "estimate";
+    document.getElementById("estimation-picker-count").textContent = `${total} ${noun}${total === 1 ? "" : "s"}`;
   }
 
   async function loadLinkedEstimations(reset = false) {
+    const loadId = ++linkedLoadId;
     const error = document.getElementById("estimation-picker-error");
     error.hidden = true;
-    if (reset) { linkedOffset = 0; linkedRows = []; }
+    if (reset) {
+      linkedOffset = 0;
+      linkedRows = [];
+      ValuxUI.paintEmpty(linkedResults, `Loading ${linkedReportName()} reports…`);
+    }
     linkedMore.disabled = true;
     linkedResults.setAttribute("aria-busy", "true");
     try {
@@ -253,25 +276,29 @@
         period: linkedPeriod.value, periodReference: linkedPeriod.value ? ValuxTime.isoDate(linkedPeriodReference) : "",
         offset: linkedOffset, limit: 20,
       });
+      if (loadId !== linkedLoadId) return;
       linkedRows.push(...result.items.filter((item) => !linkedRows.some((existing) => existing.id === item.id)));
       linkedOffset = linkedRows.length;
       renderLinkedResults(result.total);
       linkedMore.hidden = !result.hasMore;
     } catch (exception) {
+      if (loadId !== linkedLoadId) return;
       error.textContent = exception.message || `Eligible ${linkedReportName()} reports could not be loaded.`;
       error.hidden = false;
       if (!linkedRows.length) ValuxUI.paintEmpty(linkedResults, `Eligible ${linkedReportName()} reports could not be loaded. Try again.`);
     } finally {
-      linkedMore.disabled = false;
-      linkedResults.removeAttribute("aria-busy");
+      if (loadId === linkedLoadId) {
+        linkedMore.disabled = false;
+        linkedResults.removeAttribute("aria-busy");
+      }
     }
   }
 
   function openLinkedPicker() {
     if (!supportsLinkedPicker() || !assignedDate.value) return;
     document.getElementById("linked-estimation-title").textContent = `Select ${linkedReportName()} report`;
-    document.getElementById("linked-estimation-description").textContent = isRevaluation()
-      ? "Search Completed and Closed valuations and select the original report."
+    document.getElementById("linked-estimation-description").textContent = isRevaluation() || isExistingLoan()
+      ? "Search Completed and Closed valuations and select a prior report for the same property."
       : isOptionalValuationReference()
         ? "Search Completed and Closed issued estimates to pre-fill this Under Construction valuation."
         : "Search the eligible finalized estimates and select one report for this task.";
@@ -293,7 +320,7 @@
     if (!linked) { setLinkedIdentity(false); return; }
     institutionType.value = linked.institutionType;
     refreshInstitutions();
-    if ((isRevaluation() || isOptionalValuationReference())
+    if ((isRevaluation() || isExistingLoan() || isOptionalValuationReference())
         && !Array.from(institution.options).some((option) => option.value === linked.institutionCode)) {
       institution.add(new Option(linked.institutionName, linked.institutionCode));
     }
@@ -339,7 +366,7 @@
   function taskPayload(allowSimilarTaskId = "") {
     const reportKey = reportType.value === "valuation" ? `valuation-${valuationType.value}` : reportType.value;
     if (needsLinkedReport() && !linkedEstimation.value) throw new Error(linkedRequiredMessage());
-    const original = isRevaluation() ? TaskStore.get(linkedEstimation.value) : null;
+    const original = isRevaluation() || isExistingLoan() ? selectedLinkedCandidate : null;
     const referenceEstimate = isOptionalValuationReference() && linkedEstimation.value ? selectedLinkedCandidate : null;
     const selectedInstitution = original ? { name: original.institutionName }
       : (window.INSTITUTIONS[institutionType.value] || []).find((item) => item.code === institution.value)
@@ -360,8 +387,10 @@
       customerName: customerName.value,
       propertyBrief: propertyBrief.value,
       reportKey,
-      linkedEstimationId: needsLinkedReport() && !isRevaluation() ? linkedEstimation.value : "",
+      linkedEstimationId: ["progress", "completion"].includes(reportType.value) ? linkedEstimation.value : "",
       linkedValuationId: isRevaluation() ? linkedEstimation.value : "",
+      existingLoan: isExistingLoan(),
+      loanReferenceId: isExistingLoan() ? linkedEstimation.value : "",
       referenceEstimationId: referenceEstimate ? referenceEstimate.id : "",
       referenceEstimationSnapshotId: referenceEstimate ? (referenceEstimate.snapshotId || "") : "",
       assignee: assigneeReference,
@@ -370,6 +399,8 @@
       dueDate: dueDate.value,
       initialNote: initialNote.value,
       allowSimilarTaskId,
+      lockOverride,
+      approvalId: continuationId,
     };
   }
 
@@ -378,8 +409,10 @@
     submitButton.disabled = true;
     similarProceed.disabled = true;
     submitButton.textContent = "Creating…";
+    let values;
     try {
-      const task = await TaskStore.create(taskPayload(allowSimilarTaskId));
+      values = taskPayload(allowSimilarTaskId);
+      const task = await TaskStore.create(values);
       hasUnsavedChanges = false;
       window.location.replace(`/tasks/detail?id=${encodeURIComponent(task.id)}`);
     } catch (error) {
@@ -387,6 +420,9 @@
         showSimilarWarning(error.similarTask, false);
       } else if (error.code === "duplicate" && error.existingTask) {
         showSimilarWarning(error.existingTask, true);
+      } else if (error.details?.sourceTask
+          && ["estimation_recent", "revaluation_recent", "progress_recent", "estimation_locked"].includes(error.code)) {
+        openApproval(error.details, { values, allowSimilarTaskId });
       } else {
         errorMessage.textContent = error.message || "The assignment could not be created. Please try again.";
         errorMessage.hidden = false;
@@ -399,6 +435,123 @@
     }
   }
 
+  function openApproval(lock, target = {}) {
+    approvalTarget = { ...target, lock };
+    const permanent = lock.code === "estimation_locked";
+    const canRespond = !permanent && !lock.pending && (currentUser.role === "employee" || Boolean(lock.challenge));
+    document.getElementById("report-approval-title").textContent = permanent ? "Estimate locked"
+      : lock.pending ? "Awaiting CEO decision" : lock.challenge ? "Confirm early assignment" : "CEO approval required";
+    document.getElementById("report-approval-context").textContent = lock.message || lock.error;
+    const source = document.getElementById("report-approval-source");
+    const sourceId = lock.relatedTaskId || lock.sourceTask?.id;
+    source.hidden = !sourceId;
+    source.href = sourceId ? `/tasks/detail?id=${encodeURIComponent(sourceId)}` : "";
+    source.textContent = sourceId ? `View ${sourceId}` : "";
+    document.getElementById("report-approval-error").hidden = true;
+    document.getElementById("report-approval-note").hidden = !canRespond;
+    approvalReason.required = canRespond;
+    approvalReason.value = "";
+    approvalSubmit.hidden = !canRespond;
+    approvalSubmit.textContent = lock.challenge ? "Continue" : "Send request";
+    approvalClose.textContent = canRespond ? "Cancel" : "Close";
+    approvalDialog.showModal();
+  }
+
+  async function restoreApprovedAssignment() {
+    const params = new URLSearchParams(location.search);
+    const selected = params.get("approval");
+    const source = params.get("source");
+    if (!selected || !source || currentUser.role !== "employee") return;
+    try {
+      const payload = await BusinessApi.get("/api/approvals", { task: source, selected });
+      const approval = payload.items.find((item) => item.id === selected);
+      if (approval && (approval.used || approval.status !== "approved" || approval.blocked)) {
+        location.replace(approval.used && approval.resultTask ? ApprovalRouting.destination(approval, false) : ApprovalRouting.detail(approval));
+        return;
+      }
+      if (!approval) throw new Error("This approval is unavailable or has already been used.");
+      const previous = await TaskStore.loadTask(source);
+      if (hasUnsavedChanges) return;
+      continuationId = approval.id;
+      reportType.value = approval.kind;
+      refreshReportType();
+      if (approval.kind === "revaluation" || approval.kind === "progress") {
+        selectLinkedEstimation(previous);
+      } else if (approval.kind === "estimation" && approval.assignment) {
+        const values = approval.assignment;
+        institutionType.value = previous.institutionType;
+        refreshInstitutions();
+        institution.value = values.institutionCode;
+        branch.value = values.branch;
+        customerName.value = values.customerName;
+        propertyBrief.value = values.propertyBrief;
+        hasUnsavedChanges = true;
+      }
+      const saved = approval.assignment || {};
+      if (saved.priority) document.getElementById("priority").value = saved.priority;
+      if (saved.assignedDate) assignedDate.value = saved.assignedDate;
+      refreshDates();
+      if (saved.dueDate) dueDate.value = saved.dueDate;
+      if (saved.assignee) picker.input.value = saved.assignee;
+      if (saved.initialNote) initialNote.value = saved.initialNote;
+      const feedback = document.getElementById("report-approval-feedback");
+      const title = document.createElement("strong");
+      title.textContent = "Request approved";
+      const nextStep = document.createElement("p");
+      nextStep.textContent = "Review your saved details and create the assignment.";
+      feedback.replaceChildren(title, nextStep);
+      if (approval.comment) {
+        const comment = document.createElement("p");
+        comment.textContent = "CEO comment · " + approval.comment;
+        feedback.append(comment);
+      }
+      feedback.hidden = false;
+    } catch (error) {
+      errorMessage.textContent = error.message;
+      errorMessage.hidden = false;
+    }
+  }
+
+  approvalClose.addEventListener("click", () => approvalDialog.close());
+  document.getElementById("report-approval-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (approvalSubmit.hidden || approvalSubmit.disabled) return;
+    const { lock, candidate, values, allowSimilarTaskId } = approvalTarget;
+    const note = approvalReason.value.trim();
+    const error = document.getElementById("report-approval-error");
+    if (!note) {
+      error.textContent = "Enter a work note to continue.";
+      error.hidden = false;
+      return;
+    }
+    if (lock.challenge) {
+      approvalDialog.close();
+      if (candidate) {
+        selectLinkedEstimation(candidate);
+        closeLinkedPicker();
+      }
+      lockOverride = { challenge: lock.challenge, note };
+      if (!candidate) await createAssignment(allowSimilarTaskId);
+      return;
+    }
+    approvalSubmit.disabled = true;
+    error.hidden = true;
+    try {
+      const result = await BusinessApi.post("/api/approvals", {
+        assignedDate: assignedDate.value, dueDate: dueDate.value, priority: document.getElementById("priority").value,
+        assignee: picker.input.value, initialNote: initialNote.value, ...values,
+        taskId: lock.sourceTask?.id || candidate?.id, kind: lock.kind, reason: note,
+      });
+      hasUnsavedChanges = false;
+      location.replace("/requests?" + new URLSearchParams({ request: result.id, sent: "1" }));
+    } catch (exception) {
+      error.textContent = exception.message;
+      error.hidden = false;
+    } finally {
+      approvalSubmit.disabled = false;
+    }
+  });
+
   // Form initialization, event handling, and submission.
   institutionType.addEventListener("change", refreshInstitutions);
   reportType.addEventListener("change", () => {
@@ -410,6 +563,10 @@
     selectLinkedEstimation(null);
     refreshReportType();
     refreshAssignmentExamples();
+  });
+  existingLoan.addEventListener("change", () => {
+    selectLinkedEstimation(null);
+    refreshReportType();
   });
   linkedEstimation.addEventListener("change", () => { applyLinkedEstimation(); hasUnsavedChanges = true; });
   clearLinkedButton.addEventListener("click", () => selectLinkedEstimation(null));
@@ -424,6 +581,10 @@
     if (!button) return;
     const candidate = linkedRows.find((item) => item.id === button.dataset.estimationId);
     if (!candidate) return;
+    if (candidate.eligibilityLock) {
+      openApproval(candidate.eligibilityLock, { candidate });
+      return;
+    }
     selectLinkedEstimation(candidate);
     closeLinkedPicker();
   });
@@ -484,4 +645,5 @@
     hideSimilarWarning();
     await createAssignment();
   });
+  restoreApprovedAssignment();
 })();
