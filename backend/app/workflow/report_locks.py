@@ -90,7 +90,7 @@ def progress_lock(database, linked, assigned_date):
     completed = previous["last_completed"] if previous else linked.get("last_completed_at") or linked.get("completed_at")
     if not completed:
         return None
-    until = after_months(completed, 2)
+    until = after_months(completed, 1)
     if min(tenant_today(), assigned_date) >= until:
         return None
     basis = "the previous Progress report" if previous else "the linked estimate"
@@ -100,7 +100,7 @@ def progress_lock(database, linked, assigned_date):
         "relatedTaskId": related_task,
         "eligibleOn": until.isoformat(),
         "scope": f"{linked['id']}:{related_task}:{completed.isoformat()}",
-        "message": f"Two calendar months must pass after {basis} was completed. Eligible from {until:%d %b %Y}.",
+        "message": f"One calendar month must pass after {basis} was completed. Eligible from {until:%d %b %Y}.",
     }
 
 

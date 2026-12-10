@@ -10,6 +10,9 @@ generation:
 - `estimation_manifest.json` contains the evaluated form schema and maps each
   property/method/floor variant to its master sheet.
 
+Residential Renovations uses the Residential Ground master for the header and
+formatting. The generator writes its own detail rows from the manifest.
+
 Production code reads these checked-in resources with `openpyxl`. It does not
 invoke Codex, Node.js, the browser prototype, Microsoft Excel, or LibreOffice.
 The application therefore remains a single Python container.

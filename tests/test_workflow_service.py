@@ -542,8 +542,8 @@ try:
     first_progress = payload("progress", f"Estimate {suffix}", linked=estimation["id"])
     first_lock = expect_error(lambda: service.create_task(first_progress, father), "progress_recent")
     assert first_lock.details["relatedTaskId"] == estimation["id"]
-    assert first_lock.details["eligibleOn"] == report_locks.after_months(today, 2).isoformat()
-    eligibility_day = report_locks.after_months(today, 2)
+    eligibility_day = report_locks.after_months(today, 1)
+    assert first_lock.details["eligibleOn"] == eligibility_day.isoformat()
     with patch.object(report_locks, "tenant_today", return_value=eligibility_day):
         source_row = service._task_row(database, estimation["id"])
         assert report_locks.progress_lock(database, source_row, eligibility_day) is None
@@ -609,7 +609,10 @@ try:
     next_lock = expect_error(lambda: service.create_task(next_progress_input, father), "progress_recent")
     assert next_lock.details["relatedTaskId"] == progress["id"]
     preview_row = service.eligible_estimations("progress", next_progress_input["assignedDate"], search=estimation["id"], include_locked=True)["items"][0]
-    assert preview_row["eligibilityLock"]["eligibleOn"] == report_locks.after_months(today, 2).isoformat()
+    assert preview_row["eligibilityLock"]["eligibleOn"] == eligibility_day.isoformat()
+    with patch.object(report_locks, "tenant_today", return_value=eligibility_day):
+        assert report_locks.progress_lock(database, source_row, eligibility_day) is None
+        assert report_locks.progress_lock(database, source_row, eligibility_day - timedelta(days=1))
     database.execute("UPDATE app.tasks SET completed_at=NOW()-INTERVAL '100 days' WHERE id=%s", (uuid.UUID(progress["internalId"]),))
     expect_error(lambda: service.reopen(progress["id"], {"version": progress["version"], "note": "Review."}, employee), "reopen_expired")
     progress = service.reopen(progress["id"], {"version": progress["version"], "note": "Review after 100 days."}, father)

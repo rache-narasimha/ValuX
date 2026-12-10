@@ -159,6 +159,24 @@
 .worksheet-table td:not(.description-cell):not(.custom-row-action) { min-width: 82px; }
 .worksheet-table input { box-sizing: border-box; width: 100%; min-width: 74px; padding: 7px; border: 1px solid #b9d1e7; border-radius: 4px; background: #f7fbff; font: inherit; text-align: right; }
 .worksheet-table .custom-row-label { min-width: 220px; text-align: left; }
+.worksheet-table.renovation-table-compact { min-width: 600px; }
+.renovation-lump-sum {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  margin: .25rem 0 0;
+  font-size: .75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.worksheet-table .renovation-lump-sum input {
+  width: .9rem;
+  min-width: 0;
+  height: .9rem;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--peach-dark);
+}
 .calculated-value { display: block; min-height: 19px; color: #6f4a1d; font-weight: 750; text-align: right; }
 .derived-quantity-wrap { display: flex; align-items: center; gap: 5px; }
 .derived-quantity-wrap [data-quantity-input] { min-width: 0; }
@@ -305,6 +323,21 @@ html[data-theme="dark"] .file-input { display: none; }
   .component-row { grid-template-columns: 1fr; }
   .worksheet-item-title { align-items: stretch; flex-direction: column; }
   .item-title-actions { justify-content: start; }
+  .worksheet-table.renovation-table-compact { min-width: 0; }
+  .renovation-table-compact tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(82px, 1.15fr) auto;
+    align-items: stretch;
+  }
+  .renovation-table-compact :is(th, td):first-child,
+  .renovation-table-compact th:nth-child(2),
+  .renovation-table-compact tr:not(.worksheet-custom-row) .description-cell { display: none; }
+  .renovation-table-compact .worksheet-custom-row .description-cell { grid-column: 1 / -1; }
+  .renovation-table-compact .description-cell,
+  .worksheet-table.renovation-table-compact td:not(.description-cell):not(.custom-row-action),
+  .renovation-table-compact input { min-width: 0; }
+  .renovation-table-compact th:last-child { width: 38px; box-sizing: border-box; }
+  .renovation-table-compact .custom-row-action { width: auto; }
   .final-amount-control { text-align: left; }
   .custom-item-heading { grid-template-columns: 1fr; }
   .review-grid { grid-template-columns: 1fr; }

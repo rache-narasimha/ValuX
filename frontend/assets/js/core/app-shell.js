@@ -140,11 +140,18 @@
     </nav>`;
   }
 
-  function approvalNavigation() {
+  function approvalSection() {
     const identity = window.__VALUX_AUTH_CONTEXT__?.user;
-    if (!identity || identity.readOnly || !["employee", "father"].includes(identity.role)) return "";
-    const label = identity.role === "father" ? "My Approvals" : "My Requests";
-    const icon = identity.role === "father" ? icons.approvals : icons.requests;
+    if (!identity || identity.readOnly || !["employee", "father"].includes(identity.role)) return null;
+    return identity.role === "father"
+      ? { label: "My Approvals", icon: icons.approvals }
+      : { label: "My Requests", icon: icons.requests };
+  }
+
+  function approvalNavigation() {
+    const section = approvalSection();
+    if (!section) return "";
+    const { label, icon } = section;
     const current = location.pathname === "/requests";
     const description = approvalAttention ? label + " — needs attention" : label;
     return `<a class="app-nav-link approval-nav-link${current ? " active" : ""}" href="/requests"
@@ -157,6 +164,8 @@
 
   function setApprovalAttention(active) {
     approvalAttention = Boolean(active);
+    const headerPrompt = document.querySelector(".approval-header-link");
+    if (headerPrompt) headerPrompt.hidden = !approvalAttention;
     const link = document.querySelector("[data-approval-navigation]");
     if (!link) return;
     const label = link.dataset.label;
@@ -171,10 +180,15 @@
 
   function headerMarkup(report = null) {
     const identity = window.__VALUX_AUTH_CONTEXT__?.user || {};
+    const section = !report && location.pathname !== "/requests" && approvalSection();
+    const approvalPrompt = section ? `<a class="approval-header-link" href="/requests" aria-label="Check ${section.label}" title="Check ${section.label}"${approvalAttention ? "" : " hidden"}>
+      <span class="app-inline-icon">${section.icon}</span><span class="approval-header-label">Check ${section.label}</span>
+    </a>` : "";
     return `<button class="mobile-menu-button" type="button" aria-label="Open application navigation">${icons.menu}</button>
       <a class="brand" href="/" aria-label="SLN Consultancy &amp; Engineering Services dashboard">${logo("header")}${brandWordmark}</a>
       ${report ? `<div class="report-shell-title"><strong>${report.title}</strong><small>${report.description}</small></div>` : ""}
       <nav class="header-shortcuts" aria-label="Quick navigation">${headerShortcuts()}</nav>
+      ${approvalPrompt}
       <div class="top-actions"><button class="appearance-toggle" type="button" data-appearance-toggle data-appearance-icon-only></button>
       <div class="notification-menu"><button class="notification-bell" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notification-panel">${icons.bell}<span class="notification-count" hidden></span></button>
         <section class="notification-panel" id="notification-panel" aria-label="Notifications" hidden><div class="notification-heading"><h2>Notifications</h2><button type="button" data-notifications-read-all>Mark all as read</button></div><div class="notification-list"></div><button type="button" class="notification-more" hidden>Load more</button><p class="notification-feedback" role="status"></p></section></div>

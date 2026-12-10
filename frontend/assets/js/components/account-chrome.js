@@ -54,13 +54,6 @@
     let lastChange = new Date().toISOString();
     function updateAttention(payload) {
       window.AppShell?.setApprovalAttention(payload.pending > 0);
-      const dashboard = document.getElementById("approval-dashboard");
-      if (dashboard) {
-        dashboard.hidden = !payload.pending;
-        dashboard.textContent = ceo ? `My Approvals · ${payload.pending} awaiting review`
-          : [payload.ready && `${payload.ready} ready to continue`, payload.new && `${payload.new} new decisions`].filter(Boolean).join(" · ");
-        dashboard.href = "/requests";
-      }
       const latest = payload.items[0];
       if (!latest || Date.parse(latest.changedAt) <= Date.parse(lastChange)) return;
       const changed = payload.items.filter(r => Date.parse(r.changedAt) > Date.parse(lastChange)

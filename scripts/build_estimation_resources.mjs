@@ -105,7 +105,10 @@ const manifest = {
       items: value.items(),
     }]),
   ),
-  templates: { ...Object.fromEntries(templates.map(([key, name]) => [key, name])), storage_shed: "T02 Normal Hall" },
+  templates: {
+    ...Object.fromEntries(templates.map(([key, name]) => [key, name])),
+    storage_shed: "T02 Normal Hall", residential_renovations: "T14 Res Ground",
+  },
   commonExternalWorks: [
     "Water Supply and Sanitary Works",
     "Electrical Works",

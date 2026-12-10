@@ -189,6 +189,8 @@ def _template_key(state: Mapping[str, Any], component: Mapping[str, Any], sheet:
         float(other.get("level") or 0) < level for other in component.get("sheets") or []
     ))
 
+    if kind == "residential_renovations" and property_type == "residential":
+        return "residential_renovations"
     if kind == "storage_shed":
         return "storage_shed"
     if kind == "heavy_machinery_hall":
@@ -380,6 +382,8 @@ def _copy_standard_inputs(
 def _configured_line(line: Mapping[str, Any], inputs: Mapping[str, Any], storage: bool) -> dict[str, Any]:
     identifier = str(line.get("id") or "")
     result = dict(line)
+    if line.get("calculation") == "optional_dimensions_rate" and inputs.get("lumpSum") is True:
+        result.update(calculation="lump_sum", rate=False)
     factor = _numeric(inputs.get("factor"))
     if storage and identifier == "brick-net":
         factor = 1
@@ -492,8 +496,11 @@ def _calculation_rows(item: Mapping[str, Any], data: Mapping[str, Any]) -> list[
         user_rows = (data.get("customRows") or {}).get(base_id, [])
         setup_rows = ((data.get("dimensionSetup") or {}).get("additions") or {}).get(base_id, [])
         for custom in [*user_rows, *setup_rows]:
+            effective = base
+            if base.get("calculation") == "optional_dimensions_rate":
+                effective = _configured_line(base, (data.get("rows") or {}).get(custom.get("id"), {}), False)
             rows.append({
-                **base,
+                **effective,
                 "id": custom.get("id"),
                 "instanceId": custom.get("id"),
                 "baseId": base_id,
@@ -548,6 +555,10 @@ def _sheet_amounts(spec: DetailSpec, manifest: Mapping[str, Any]) -> tuple[float
             quantity = _numeric(inputs.get("no"))
         elif calculation == "manual_quantity_rate":
             quantity = _numeric(inputs.get("quantity"))
+        elif calculation == "optional_dimensions_rate":
+            factors = [inputs[key] for key in ("no", "length", "breadth", "depth")
+                       if _numeric(inputs.get(key)) is not None]
+            quantity = product(factors) if factors else None
         elif calculation == "lump_sum":
             entered = _numeric(inputs.get("amount"))
             values[str(row.get("instanceId"))]["amount"] = None if entered is None else _money(entered, signed=True)
@@ -1202,6 +1213,47 @@ def _clear_rows_and_merges(ws: Worksheet, start_row: int) -> None:
         del ws.row_dimensions[row]
 
 
+def _write_renovations_detail(
+    ws: Worksheet, spec: DetailSpec, manifest: Mapping[str, Any], mode: str,
+) -> DetailResult:
+    """Use the Residential master header and put the renovation items in its detail area."""
+    _clear_rows_and_merges(ws, 17)
+    ws["J16"] = "Qty"
+    data = spec.form_data
+    custom_items = {item["id"]: item for items in (data.get("customItems") or {}).values() for item in items}
+    custom_rows = {row["id"]: row.get("label") for rows in (data.get("customRows") or {}).values() for row in rows}
+    cursor = 17
+    for serial, item in enumerate(_prepared_calculation_items(spec, manifest), 1):
+        custom = custom_items.get(item["itemKey"], {})
+        description = custom.get("detailedDescription") or custom.get("shortDescription") or item["label"]
+        for index, line in enumerate(_calculation_rows(item, data)):
+            label = description if index == 0 else custom_rows.get(line["instanceId"]) or line["label"]
+            _style_table_row(ws, cursor, label)
+            if index == 0:
+                ws.cell(cursor, 1).value = serial
+            inputs = (data.get("rows") or {}).get(line["instanceId"], {}) if mode == "completed" else {}
+            if inputs.get("lumpSum") is True:
+                amount = _numeric(inputs.get("amount"))
+                ws.cell(cursor, 11).value = "LS"
+                if amount is not None:
+                    ws.cell(cursor, 12).value = _money(amount, signed=True)
+            else:
+                for column, field in enumerate(("no", "length", "breadth", "depth"), 6):
+                    ws.cell(cursor, column).value = _numeric(inputs.get(field))
+                quantity = _direct_quantity(inputs)
+                ws.cell(cursor, 10).value = quantity if quantity is not None else f'=IF(COUNT(F{cursor}:I{cursor})=0,"",PRODUCT(F{cursor}:I{cursor}))'
+                ws.cell(cursor, 11).value = _numeric(inputs.get("rate"))
+                ws.cell(cursor, 12).value = f'=IF(COUNT(J{cursor}:K{cursor})<2,"",J{cursor}*K{cursor})'
+            cursor += 1
+    for row, fill in ((cursor, PALE_GREEN), (cursor + 1, WHITE), (cursor + 2, YELLOW)):
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=11)
+        _style_total_or_words_row(ws, row, fill)
+        ws.row_dimensions[row].height = 24
+    result = DetailResult(ws.title, cursor, cursor + 1, cursor + 2, cursor + 2)
+    _use_displayed_prices(ws, result)
+    return result
+
+
 def _style_abstract_row(ws: Worksheet, row: int, *, bold: bool = False, input_amount: bool = False) -> None:
     for column in range(1, 13):
         cell = ws.cell(row, column)
@@ -1613,7 +1665,11 @@ def generate_estimation_workbook(
     for spec in specs:
         ws = sheets[spec.name]
         result = results[spec.name]
-        if mode == "completed" or spec.template_key == "storage_shed":
+        if spec.template_key == "residential_renovations":
+            if mode == "completed":
+                _validate_measurements(spec)
+            result = results[spec.name] = _write_renovations_detail(ws, spec, manifest, mode)
+        elif mode == "completed" or spec.template_key == "storage_shed":
             if mode == "completed":
                 _validate_measurements(spec)
                 output_spec = spec

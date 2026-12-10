@@ -11,7 +11,7 @@
   const hiddenForMonitor = "#download-offline, #download-offline-from-review, #discard-draft, #estimation-template-download, .offline-artifact-download, .report-file-download, [data-offline-upload]";
   const readOnlyAction = (control) => navigation.has(control.id)
     || (!retained && monitorPreviewOnly() && previewControls.has(control.id))
-    || control.matches('button[type="button"][data-action="toggle-calculation-info"]');
+    || control.matches('button[type="button"]:is([data-action="toggle-calculation-info"], [data-action="toggle-renovation-dimensions"])');
   if (retained) {
     const artifact = task.status === "Closed"
       ? task.finalDocx || task.finalXlsx || task.finalInstitutionArtifact

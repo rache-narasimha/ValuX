@@ -38,6 +38,12 @@
       quantity: "Manual quantity in J",
       amount: "J × K",
     },
+    optional_dimensions_rate: {
+      label: "Quantity and rate with optional dimensions",
+      inputs: ["no", "length", "breadth", "depth", "directQuantity", "rate", "amount", "lumpSum"],
+      quantity: "Entered quantity, or product of the entered dimensions",
+      amount: "J × K, or a direct lump sum",
+    },
     lump_sum: {
       label: "Lump sum",
       inputs: ["amount"],
@@ -101,7 +107,7 @@
     },
     residential: {
       label: "Residential",
-      description: "Individual or apartment buildings using the approved RCC residential worksheets.",
+      description: "Individual or apartment buildings and renovations.",
       construction: ["rcc"],
       subtypes: [
         { value: "individual", label: "Individual building" },
@@ -109,6 +115,7 @@
       ],
       components: [
         { kind: "residential_building", label: "Residential Building / Block", roofType: "rcc", floorMode: "building" },
+        { kind: "residential_renovations", label: "Renovations", roofType: "rcc", floorMode: "worksheet" },
         { kind: "custom", label: "Custom Residential Component", roofType: "custom", floorMode: "custom" },
       ],
     },
@@ -523,6 +530,34 @@
     });
   }
 
+  const RENOVATION_ITEMS = [
+    ["vitrified-flooring", "Vitrified tile flooring"],
+    ["anti-skid-flooring", "Anti-skid ceramic tile flooring"],
+    ["panelled-doors", "Panelled teakwood doors"],
+    ["panelled-windows", "Panelled teakwood windows"],
+    ["decorative-frames", "Decorative teakwood frames for doors and windows"],
+    ["grilles", "Door and window grilles"],
+    ["wash-basins", "Wash basins and fittings"],
+    ["water-closets", "Water closets and fittings"],
+    ["shower-mixers", "Hot and cold shower mixers and fittings"],
+    ["additional-bathroom", "Additional toilet and bathroom"],
+    ["kitchen-cabinets", "Kitchen cabinets"],
+    ["granite-platform", "Granite kitchen platform"],
+    ["tv-cabinets", "TV cabinets"],
+    ["utility-boxes", "Utility boxes"],
+    ["dining-showcases", "Dining showcases"],
+    ["wardrobes", "Bedroom wardrobes"],
+    ["staircase-panelling", "Wooden staircase panelling"],
+    ["wall-cladding", "Decorative wall cladding"],
+    ["veneer-ceiling", "Veneer ceiling covering"],
+    ["false-ceiling", "False ceiling"],
+    ["toiletry-cabinets", "Toilet and dressing-area cabinets"],
+    ["pop-finishing", "Plaster of Paris wall finishing"],
+    ["interior-painting", "Interior painting"],
+    ["interior-decoration", "Interior decoration"],
+    ["compound-level", "Raising the compound level"],
+  ];
+
   const ESTIMATION_WORKSHEETS = {
     storage_shed: { label: "Storage Shed", items: storageItems },
     heavy_machinery_hall: { label: "Heavy Machinery Hall", items: () => hallItems(true) },
@@ -540,6 +575,12 @@
     residential_stilt: { label: "Residential Building – Stilt Floor", items: () => rccItems(false, RESIDENTIAL_STILT_EXTRAS) },
     residential_ground: { label: "Residential Building – Ground Floor", items: () => rccItems(false, RESIDENTIAL_GROUND_EXTRAS) },
     residential_upper: { label: "Residential Building – Upper Floor", items: () => rccItems(true, RESIDENTIAL_UPPER_EXTRAS) },
+    residential_renovations: {
+      label: "Residential Renovations",
+      items: () => RENOVATION_ITEMS.map(([id, label], index) => ({
+        sno: index + 1, label, rows: [row(id, label, "optional_dimensions_rate", { rate: true })],
+      })),
+    },
     commercial_rcc_cellar_centre_line: { label: "Commercial RCC Building – Cellar Floor (Centre Line)", items: () => centreLineCellarItems(CELLAR_ONLY_MISC) },
     commercial_rcc_stilt_centre_line: { label: "Commercial RCC Building – Stilt Floor (Centre Line)", items: () => centreLineRccItems(false, COMMERCIAL_STILT_EXTRAS) },
     commercial_rcc_ground_centre_line: { label: "Commercial RCC Building – Ground Floor (Centre Line)", items: () => centreLineRccItems(false, INDUSTRIAL_RCC_EXTRAS) },

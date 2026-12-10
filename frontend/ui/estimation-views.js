@@ -167,11 +167,11 @@ function measurementInfo({ id, label, message }) {
   ]);
 }
 
-function measurementRow(row) {
+function measurementRow(row, compact) {
   const label = row.labelInput ? h("input", { class: "custom-row-label", ...row.labelInput })
     : row.usesItemLabel ? h("span", { "data-custom-item-display": "" }, row.label) : row.label;
   if (row.heading) return h("tr", { class: "worksheet-heading-row" }, [
-    h("td"), h("td", { colspan: 8 }, [label]), h("td"),
+    h("td"), h("td", { colspan: compact ? 4 : 8 }, [label]), h("td"),
   ]);
   const quantity = row.quantity ? worksheetNumber(row.quantity) : null;
   const amount = row.showAmount ? h("span", { class: "calculated-value", ...row.amountDisplay }, row.amountLabel) : null;
@@ -179,10 +179,15 @@ function measurementRow(row) {
     class: ["worksheet-row", { "worksheet-subtotal-row": row.subtotal, "worksheet-custom-row": row.custom }],
   }, [
     h("td"), h("td", { class: "description-cell" }, [label]),
-    ...row.dimensions.map(field => h("td", field ? [worksheetNumber(field)] : [])),
+    ...(compact ? [] : row.dimensions.map(field => h("td", field ? [worksheetNumber(field)] : []))),
     h("td", [row.info ? h("span", { class: "derived-quantity-wrap" }, [quantity, measurementInfo(row.info)]) : quantity]),
     h("td", [row.rate ? worksheetNumber(row.rate) : row.rateLabel]),
-    h("td", [row.amount ? worksheetNumber(row.amount) : null, amount]),
+    h("td", [
+      row.amount ? worksheetNumber(row.amount) : null, amount,
+      row.lumpSumControl ? h("label", { class: "renovation-lump-sum" }, [
+        h("input", { type: "checkbox", ...row.lumpSumControl }), h("span", "Lump sum"),
+      ]) : null,
+    ]),
     h("td", { class: "custom-row-action" }, [
       row.action ? worksheetButton(row.action.label, "row-icon-button", row.action.attributes) : null,
     ]),
@@ -201,7 +206,7 @@ function worksheetHeading([label, unit]) {
   return h("th", unit ? [label, h("br"), unit] : label);
 }
 
-function worksheetItem(item, grouped, identity) {
+function worksheetItem(item, grouped, identity, renovations, compact) {
   const label = item.custom ? h("span", { "data-custom-item-display": "" }, item.label) : item.label;
   const customAttributes = { ...identity, "data-item": item.key };
   return h("section", { class: "worksheet-item" }, [
@@ -225,26 +230,37 @@ function worksheetItem(item, grouped, identity) {
       ]),
     ]) : null,
     h("div", { class: "worksheet-table-wrap" }, [
-      h("table", { class: "worksheet-table" }, [
+      h("table", { class: ["worksheet-table", { "renovation-table-compact": compact }] }, [
         h("thead", [h("tr", [
-          ...measurementColumns.map(worksheetHeading), worksheetHeading([grouped ? "Group amount" : "Amount", "(Rs.)"]),
+          ...(renovations ? [
+            ...measurementColumns.slice(0, 2), ...(compact ? [] : measurementColumns.slice(2, 6)),
+            ["Qty"], measurementColumns.at(-1),
+          ] : measurementColumns).map(worksheetHeading),
+          worksheetHeading([grouped ? "Group amount" : "Amount", "(Rs.)"]),
           h("th", { "aria-label": "Custom row" }),
         ])]),
-        h("tbody", item.rows.map(measurementRow)),
+        h("tbody", item.rows.map(row => measurementRow(row, compact))),
       ]),
     ]),
   ]);
 }
 
 export function estimationWorksheet(model) {
-  const { key, label, template, identity, multiplier, rounded, total, final, plinthArea, removed, items } = model;
+  const { key, label, template, identity, multiplier, rounded, total, final, plinthArea, removed, items, renovations, showDimensions } = model;
   const plinthId = `plinth-${key}`;
   return viewElement(estimatePanel(key, label, [
     h("p", { class: "hint" },
-      "Qty calculates from the dimensions. Edit Qty to enter or adjust it directly, or clear it to restore the calculation. For grouped measurements within an item, use its total quantity row to price the entire item."
+      (renovations
+        ? "Enter Qty and Unit Rate, or show dimensions to calculate Qty. Select Lump sum to enter an amount directly."
+        : "Qty calculates from the dimensions. Edit Qty to enter or adjust it directly, or clear it to restore the calculation. For grouped measurements within an item, use its total quantity row to price the entire item.")
       + (multiplier > 1 ? ` Enter quantities, rates and lump sums for one floor. Line amounts shown include all ${multiplier} floors.` : "")),
     h("div", { class: "worksheet-summary" }, [
-      worksheetButton("Edit dimensions & defaults", "text-button", { "data-action": "edit-dimensions", "data-section-key": key }),
+      renovations
+        ? worksheetButton(showDimensions ? "Hide dimensions" : "Show dimensions", "text-button", {
+          id: `renovation-dimensions-${key}`, "data-action": "toggle-renovation-dimensions",
+          "data-section-key": key, "aria-expanded": String(showDimensions), "aria-controls": `worksheet-items-${key}`,
+        })
+        : worksheetButton("Edit dimensions & defaults", "text-button", { "data-action": "edit-dimensions", "data-section-key": key }),
       h("span", ["Approved template: ", h("strong", template)]),
       h("span", [
         `Report amount${rounded ? " (rounded to ₹1,000)" : ""}: `,
@@ -265,7 +281,8 @@ export function estimationWorksheet(model) {
         }),
       ]))),
     ]) : null,
-    h("div", { class: "worksheet-item-list" }, items.map(item => worksheetItem(item, multiplier > 1, identity))),
+    h("div", { class: "worksheet-item-list", id: renovations ? `worksheet-items-${key}` : undefined },
+      items.map(item => worksheetItem(item, multiplier > 1, identity, renovations, renovations && !showDimensions))),
   ]));
 }
 

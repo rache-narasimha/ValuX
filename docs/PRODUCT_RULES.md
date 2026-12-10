@@ -189,13 +189,13 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   pauses with a warning and a link to that task. The user may explicitly create
   it anyway when it is genuinely separate work. Applicant/customer name alone
   never defines a duplicate.
-- A linked estimation requires two calendar months after its completion for
-  the first Progress assignment, and two calendar months after the latest
+- A linked estimation requires one calendar month after its completion for
+  the first Progress assignment, and one calendar month after the latest
   Progress completion for each later one. Both the current tenant date and
   the proposed assigned date must meet the threshold for standard creation.
   Progress assignments must have distinct assigned dates. Reopening preserves
   the last completion date. The early approval and CEO work-note exceptions
-  apply to the two-month restriction. Only one non-Cancelled Completion
+  apply to the one-month restriction. Only one non-Cancelled Completion
   assignment is allowed. Cancellation releases duplicate restrictions without
   erasing an existing completion-based cooldown.
 - Once a linked Completion assignment has ever reached Completed, that estimation
@@ -759,6 +759,12 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   slab length and width. Applying them fills the slab, flooring, waterproofing,
   slab-based ceiling plastering, and applicable sand filling. Individual
   measurement overrides take precedence.
+- Residential offers a Renovations component with 25 editable work items drawn
+  from the renovation reference estimates. It skips Dimensions & Defaults.
+  Each row starts with direct Qty × Unit Rate. Optional row dimensions can
+  calculate Qty when it is blank. Lump sum uses the entered amount instead.
+  The valuer can remove or restore standard items and add custom items or
+  measurements. The Excel estimate uses the existing Residential styling.
 - RCC uses long-wall and short-wall layer adjustments, or the perimeter and user-entered
   centre-wall runs on Centre Line worksheets. New commercial and residential
   RCC Centre Line worksheets calculate the exterior perimeter from outside
@@ -1041,9 +1047,13 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   restores these fields, checks eligibility again and links the resulting task.
   Rejected requests show the decision comment and allow a revised request.
 - Visible pages poll for new actions and decisions and offer a clickable
-  in-app alert. The sidebar shows “Needs attention” (a dot on the collapsed
-  icon) for pending CEO actions, approved work ready to continue, or other
-  unseen employee decisions. Opening the list does not clear the indicator.
+  in-app alert. The sidebar shows “Needs attention” with a red dot on the
+  icon for pending CEO actions, approved work ready to continue, or other
+  unseen employee decisions. The workspace header gives a shortcut to check
+  My Approvals or My Requests while attention is needed, except inside that
+  workspace. It uses the same icon on narrow screens. The red dots in the
+  header shortcut and sidebar pulse unless reduced motion is enabled. Opening
+  the list does not clear the indicator.
   Reading a decision does not consume an approval. A completed linked
   Completion prevents continuation.
 - Employees may submit reopen, early revaluation, early repeat-estimate and early Progress

@@ -16,6 +16,7 @@
   }});
   const dimensionEdits = new Map();
   let dimensionSelection = "";
+  const visibleRenovationDimensions = new Set();
   let measurementLayoutDirty = false;
   const outsideAxes = ["long", "short"];
   let saveTimer = null;
@@ -549,6 +550,7 @@
   function measurementTemplateKey(component, sheet) {
     const aboveFoundation = sheet?.layoutVersion === 2
       && (component.sheets || []).some((floor) => floor.level < sheet.level);
+    if (component.kind === "residential_renovations" && state.propertyType === "residential") return "residential_renovations";
     if (component.kind === "storage_shed") return "storage_shed";
     if (component.kind === "heavy_machinery_hall") return "heavy_machinery_hall";
     if (component.kind === "normal_machinery_hall") return "normal_machinery_hall";
@@ -629,6 +631,12 @@
   function templateRows(item, data) {
     const rows = [];
     const scopedId = (id) => item.instanceKey ? `${item.instanceKey}:${id}` : id;
+    const renovationPricing = (base, id) => {
+      if (base.calculation !== "optional_dimensions_rate") return {};
+      return data.rows[id]?.lumpSum === true
+        ? { renovation: true, calculation: "lump_sum", rate: false }
+        : { renovation: true };
+    };
     const singleMeasurement = item.rows.filter((row) => row.calculation !== "heading").length === 1;
     item.rows.forEach((base) => {
       const usesItemLabel = item.isCustomItem && (base.label === item.originalLabel || (singleMeasurement && base.calculation !== "heading"));
@@ -637,14 +645,14 @@
       const changes = EstimationDimensions.rowChanges(base, inputs, item.storage);
       if (changes.hidden) return;
       if (!inputs?.setupOmitted) rows.push({
-        ...base, ...changes, instanceId: baseId, baseId,
+        ...base, ...changes, ...renovationPricing(base, baseId), instanceId: baseId, baseId,
         label: usesItemLabel ? item.label : changes.label ?? base.label, usesItemLabel,
         sourceId: base.sourceId ? scopedId(base.sourceId) : undefined, isCustom: false,
       });
       const customRows = data.customRows[baseId] || [];
       const setupRows = data.dimensionSetup?.additions?.[baseId] || [];
       [...customRows, ...setupRows].forEach((custom) => rows.push({
-        ...base, id: custom.id, instanceId: custom.id, baseId,
+        ...base, ...renovationPricing(base, custom.id), id: custom.id, instanceId: custom.id, baseId,
         sourceId: base.sourceId ? scopedId(base.sourceId) : undefined,
         isCustom: true, setupRow: setupRows.includes(custom), label: custom.label || `Custom: ${base.label}`,
       }));
@@ -687,6 +695,10 @@
         three_factor_fgi: [numberOrBlank(input.no), numberOrBlank(input.length), numberOrBlank(input.depth)],
       };
       if (factors[entry.calculation]) values[entry.instanceId].quantity = completeProduct(factors[entry.calculation]);
+      if (entry.calculation === "optional_dimensions_rate") {
+        const entered = ["no", "length", "breadth", "depth"].map((field) => numberOrBlank(input[field])).filter((value) => value != null);
+        values[entry.instanceId].quantity = entered.length ? completeProduct(entered) : null;
+      }
       if (entry.calculation === "count_rate") values[entry.instanceId].quantity = numberOrBlank(input.no);
       if (entry.calculation === "manual_quantity_rate") values[entry.instanceId].quantity = numberOrBlank(input.quantity);
       if (entry.calculation === "lump_sum") {
@@ -759,7 +771,7 @@
   }
 
   function rowInputFields(calculation) {
-    if (calculation === "standard_4_factor") return ["no", "length", "breadth", "depth"];
+    if (["standard_4_factor", "optional_dimensions_rate"].includes(calculation)) return ["no", "length", "breadth", "depth"];
     if (calculation === "three_factor_fgh") return ["no", "length", "breadth"];
     if (calculation === "three_factor_fgi") return ["no", "length", "depth"];
     if (calculation === "count_rate") return ["no"];
@@ -842,6 +854,12 @@
       rate: entry.rate ? input("rate") : null, rateLabel: lumpSum ? "LS" : "",
       amount: lumpSum ? input("amount") : null, showAmount: !lumpSum || multiplier > 1,
       amountLabel: formatNumber(value.amount), amountDisplay: { "data-calculated-value": "amount", ...rowIdentity }, action,
+      lumpSumControl: entry.renovation ? {
+        id: `renovation-lump-${identity["data-component"]}-${entry.instanceId}`,
+        checked: lumpSum, disabled: ReportData.readOnly,
+        "aria-label": `Lump sum for ${entry.label}`, "data-renovation-lump-sum": "", ...rowIdentity,
+        "data-renovation-item-label": entry.usesItemLabel ? "" : undefined,
+      } : null,
     };
   }
 
@@ -853,7 +871,10 @@
   }
 
   function dimensionEntries() {
-    return componentMeasurementEntries().filter((entry) => measurementTemplateKey(entry.component, entry.sheet));
+    return componentMeasurementEntries().filter((entry) => {
+      const key = measurementTemplateKey(entry.component, entry.sheet);
+      return key && key !== "residential_renovations";
+    });
   }
 
   function floorSlabBelow(entry) {
@@ -1331,6 +1352,8 @@
     });
     return ValuxUI.estimationWorksheet({
       key: entry.key, label: entry.label, template: schema.label, identity, multiplier,
+      renovations: templateKey === "residential_renovations",
+      showDimensions: visibleRenovationDimensions.has(entry.key),
       rounded: !ReportData.readOnly || state.details.roundingBasis === "thousands",
       total: formatNumber(totals.amount), plinthArea: data.plinthArea ?? "", removed,
       final: finalAmountView(totals.overrideAmount, totals.calculatedAmount,
@@ -1903,6 +1926,20 @@
     scheduleSave();
   }
 
+  function updateRenovationPricing(input) {
+    const found = locateMeasurement(input.dataset.component, input.dataset.sheet);
+    if (!found || ReportData.readOnly || !confirmReportInvalidation()) {
+      input.checked = !input.checked;
+      return;
+    }
+    const row = found.data.rows[input.dataset.row] ||= {};
+    if (input.checked) row.lumpSum = true;
+    else delete row.lumpSum;
+    renderAll({ sectionKey: currentKey() });
+    $(input.id)?.focus({ preventScroll: true });
+    scheduleSave();
+  }
+
   function updateCustomRowLabel(input) {
     const found = locateMeasurement(input.dataset.component, input.dataset.sheet);
     if (!found) return;
@@ -2028,9 +2065,11 @@
     item[field] = input.value;
     if (field === "shortDescription") {
       const label = item.shortDescription.trim() || "Custom item";
-      input.closest(".worksheet-item").querySelectorAll("[data-custom-item-display]").forEach((target) => {
+      const section = input.closest(".worksheet-item");
+      section.querySelectorAll("[data-custom-item-display]").forEach((target) => {
         target.textContent = label;
       });
+      section.querySelector("[data-renovation-item-label]")?.setAttribute("aria-label", `Lump sum for ${label}`);
     }
     scheduleSave();
   }
@@ -2211,6 +2250,9 @@
       });
     });
     document.querySelectorAll("[data-row-label]").forEach((input) => input.addEventListener("input", () => updateCustomRowLabel(input)));
+    document.querySelectorAll("[data-renovation-lump-sum]").forEach((input) => {
+      input.addEventListener("change", () => updateRenovationPricing(input));
+    });
     document.querySelectorAll("[data-item-final-input]").forEach((input) => input.addEventListener("change", () => updateItemFinalAmount(input)));
     document.querySelectorAll("[data-sheet-final-input]").forEach((input) => input.addEventListener("change", () => updateSheetFinalAmount(input)));
     document.querySelectorAll("[data-custom-item-short]").forEach((input) => input.addEventListener("input", () => updateCustomItemText(input, "shortDescription")));
@@ -2263,6 +2305,13 @@
         dimensionSelection = button.dataset.sectionKey;
         renderAll({ sectionKey: "dimensions" });
         window.scrollTo(0, 0);
+      }
+      if (action === "toggle-renovation-dimensions") {
+        const key = button.dataset.sectionKey;
+        if (visibleRenovationDimensions.has(key)) visibleRenovationDimensions.delete(key);
+        else visibleRenovationDimensions.add(key);
+        renderAll({ sectionKey: key });
+        $(button.id)?.focus({ preventScroll: true });
       }
       if (action === "go-to-section") {
         if (button.dataset.sectionKey === "dimensions" && currentKey().startsWith("measure-")) {

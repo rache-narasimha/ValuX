@@ -573,6 +573,57 @@ def assert_ground_floor_ending(generate):
         workbook.close()
 
 
+def assert_residential_renovations(generate):
+    from backend.app.estimation import generator
+
+    items = generator._load_manifest()["worksheets"]["residential_renovations"]["items"]
+    assert len(items) == len({item["rows"][0]["id"] for item in items}) == 25
+    rows = {
+        "vitrified-flooring": {"directQuantity": 3, "length": 200, "rate": 1000},
+        "anti-skid-flooring": {"length": 2.125, "breadth": 4, "rate": 500.25},
+        "panelled-doors": {"lumpSum": True, "amount": 2500, "directQuantity": 20, "rate": 999},
+        "panelled-windows": {"directQuantity": 50, "rate": 1000},
+        "custom-grilles:grilles": {"lumpSum": True, "amount": 1250},
+        "custom-vitrified": {"directQuantity": 0, "rate": 100},
+    }
+    state = {
+        "propertyType": "residential",
+        "details": {"applicantName": "Renovations QA", "workDescription": "Renovation work", "workAddress": "QA address"},
+        "components": [{
+            "id": "renovations", "kind": "residential_renovations", "name": "Renovations",
+            "formData": {
+                "rows": rows,
+                "omittedItems": {"standard-3": True},
+                "customItems": {"standard-5": [{"id": "custom-grilles", "shortDescription": "Patio screen"}]},
+                "customRows": {"vitrified-flooring": [{"id": "custom-vitrified", "label": "Spare tiles"}]},
+            },
+        }],
+    }
+    generated = generate(state)
+    assert generated.sheet_names == ("Abstract", "Renovations")
+    detail = workbook_from(generated)["Renovations"]
+    floor = row_containing(detail, "Vitrified tile flooring")
+    assert detail.cell(floor, 10).value == 3
+    extra = row_containing(detail, "Spare tiles")
+    assert detail.cell(extra, 10).value == 0
+    measured = row_containing(detail, "Anti-skid ceramic tile flooring")
+    assert f"PRODUCT(F{measured}:I{measured})" in detail.cell(measured, 10).value
+    for label, amount in (("Panelled teakwood doors", 2500), ("Patio screen", 1250)):
+        row = row_containing(detail, label)
+        assert detail.cell(row, 11).value == "LS"
+        assert detail.cell(row, 12).value == amount
+        assert detail.cell(row, 10).value is None
+    assert not any(cell.value == "Panelled teakwood windows" for cell in detail["B"])
+    assert generated.summary["totalEstimatedCost"] == 11000
+    total_row = detail_totals(detail)["total"]
+    assert ("Renovations", f"L{total_row}", 11002.13) in generated.checks
+
+    offline = workbook_from(generate(state, mode="offline"))["Renovations"]
+    assert offline.cell(floor, 11).value is None
+    assert "PRODUCT" in offline.cell(floor, 10).value
+    assert row_containing(offline, "Patio screen")
+
+
 def main():
     generate = load_generator()
     identity_book = workbook_from(generate(controlled_industrial_state()))
@@ -595,6 +646,7 @@ def main():
     assert_offline_summary_validation()
     assert_grouped_floor_amounts_and_direct_quantities(generate)
     assert_ceiling_room_schedule(generate)
+    assert_residential_renovations(generate)
     print("PASS: deployable Python estimation generation")
 
 

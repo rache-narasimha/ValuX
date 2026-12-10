@@ -21,16 +21,20 @@
   font-weight: 750;
   line-height: 1.35;
 }
-.approval-attention-dot, .mobile-menu-button[data-approval-attention]::after {
+.approval-attention-dot,
+.approval-header-link:not([hidden]) .app-inline-icon::after,
+.mobile-menu-button[data-approval-attention]::after {
   position: absolute;
   inset: -2px -4px auto auto;
-  width: 10px;
-  height: 10px;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
   border: 2px solid var(--surface);
   border-radius: 50%;
-  background: var(--amber);
+  background: var(--red);
+  pointer-events: none;
 }
-.approval-attention-dot { display: none; }
+.approval-attention-dot[hidden] { display: none; }
 .mobile-menu-button { position: relative; }
 .mobile-menu-button[data-approval-attention]::after {
   content: "";
@@ -38,10 +42,48 @@
 }
 @media (min-width: 901px) {
   .sidebar-collapsed .approval-attention-label { display: none; }
-  .sidebar-collapsed .approval-attention-dot:not([hidden]) { display: block; }
 }
 @media (max-width: 900px) {
   .sidebar-collapsed .approval-nav-link { grid-template-columns: 30px minmax(0, 1fr); }
+}
+
+.approval-header-link:not([hidden]) {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  margin-inline-end: 14px;
+  padding-inline: 10px;
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line));
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--ink);
+  font-size: .78rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+.approval-header-link:hover { text-decoration: underline; }
+.approval-header-link .app-inline-icon { position: relative; width: 19px; height: 19px; margin: 0; }
+.approval-header-link:not([hidden]) .app-inline-icon::after { content: ""; }
+@media (max-width: 540px) {
+  .approval-header-link:not([hidden]) { width: 38px; margin-inline-end: 5px; padding: 0; }
+  .approval-header-label { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .approval-attention-dot:not([hidden]),
+  .approval-header-link:not([hidden]) .app-inline-icon::after {
+    animation: approval-dot-pulse 1.7s ease-out infinite;
+  }
+  .approval-nav-link:is(:hover, :focus-visible) .approval-attention-dot,
+  .approval-header-link:is(:hover, :focus-visible) .app-inline-icon::after { animation-play-state: paused; }
+}
+
+@keyframes approval-dot-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--red) 65%, transparent); }
+  65%, 100% { box-shadow: 0 0 0 5px transparent; }
 }
 
 .requests-page { max-width: 1120px; }

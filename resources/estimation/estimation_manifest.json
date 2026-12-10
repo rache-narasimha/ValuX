@@ -73,6 +73,21 @@
       "inputs": [],
       "quantity": "Sum of approved child rows",
       "amount": "J × K"
+    },
+    "optional_dimensions_rate": {
+      "label": "Quantity and rate with optional dimensions",
+      "inputs": [
+        "no",
+        "length",
+        "breadth",
+        "depth",
+        "directQuantity",
+        "rate",
+        "amount",
+        "lumpSum"
+      ],
+      "quantity": "Entered quantity, or product of the entered dimensions",
+      "amount": "J × K, or a direct lump sum"
     }
   },
   "propertyTypes": {
@@ -198,7 +213,7 @@
     },
     "residential": {
       "label": "Residential",
-      "description": "Individual or apartment buildings using the approved RCC residential worksheets.",
+      "description": "Individual or apartment buildings and renovations.",
       "construction": [
         "rcc"
       ],
@@ -218,6 +233,12 @@
           "label": "Residential Building / Block",
           "roofType": "rcc",
           "floorMode": "building"
+        },
+        {
+          "kind": "residential_renovations",
+          "label": "Renovations",
+          "roofType": "rcc",
+          "floorMode": "worksheet"
         },
         {
           "kind": "custom",
@@ -16171,6 +16192,336 @@
           ]
         }
       ]
+    },
+    "residential_renovations": {
+      "label": "Residential Renovations",
+      "items": [
+        {
+          "sno": 1,
+          "label": "Vitrified tile flooring",
+          "rows": [
+            {
+              "id": "vitrified-flooring",
+              "label": "Vitrified tile flooring",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 2,
+          "label": "Anti-skid ceramic tile flooring",
+          "rows": [
+            {
+              "id": "anti-skid-flooring",
+              "label": "Anti-skid ceramic tile flooring",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 3,
+          "label": "Panelled teakwood doors",
+          "rows": [
+            {
+              "id": "panelled-doors",
+              "label": "Panelled teakwood doors",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 4,
+          "label": "Panelled teakwood windows",
+          "rows": [
+            {
+              "id": "panelled-windows",
+              "label": "Panelled teakwood windows",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 5,
+          "label": "Decorative teakwood frames for doors and windows",
+          "rows": [
+            {
+              "id": "decorative-frames",
+              "label": "Decorative teakwood frames for doors and windows",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 6,
+          "label": "Door and window grilles",
+          "rows": [
+            {
+              "id": "grilles",
+              "label": "Door and window grilles",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 7,
+          "label": "Wash basins and fittings",
+          "rows": [
+            {
+              "id": "wash-basins",
+              "label": "Wash basins and fittings",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 8,
+          "label": "Water closets and fittings",
+          "rows": [
+            {
+              "id": "water-closets",
+              "label": "Water closets and fittings",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 9,
+          "label": "Hot and cold shower mixers and fittings",
+          "rows": [
+            {
+              "id": "shower-mixers",
+              "label": "Hot and cold shower mixers and fittings",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 10,
+          "label": "Additional toilet and bathroom",
+          "rows": [
+            {
+              "id": "additional-bathroom",
+              "label": "Additional toilet and bathroom",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 11,
+          "label": "Kitchen cabinets",
+          "rows": [
+            {
+              "id": "kitchen-cabinets",
+              "label": "Kitchen cabinets",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 12,
+          "label": "Granite kitchen platform",
+          "rows": [
+            {
+              "id": "granite-platform",
+              "label": "Granite kitchen platform",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 13,
+          "label": "TV cabinets",
+          "rows": [
+            {
+              "id": "tv-cabinets",
+              "label": "TV cabinets",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 14,
+          "label": "Utility boxes",
+          "rows": [
+            {
+              "id": "utility-boxes",
+              "label": "Utility boxes",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 15,
+          "label": "Dining showcases",
+          "rows": [
+            {
+              "id": "dining-showcases",
+              "label": "Dining showcases",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 16,
+          "label": "Bedroom wardrobes",
+          "rows": [
+            {
+              "id": "wardrobes",
+              "label": "Bedroom wardrobes",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 17,
+          "label": "Wooden staircase panelling",
+          "rows": [
+            {
+              "id": "staircase-panelling",
+              "label": "Wooden staircase panelling",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 18,
+          "label": "Decorative wall cladding",
+          "rows": [
+            {
+              "id": "wall-cladding",
+              "label": "Decorative wall cladding",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 19,
+          "label": "Veneer ceiling covering",
+          "rows": [
+            {
+              "id": "veneer-ceiling",
+              "label": "Veneer ceiling covering",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 20,
+          "label": "False ceiling",
+          "rows": [
+            {
+              "id": "false-ceiling",
+              "label": "False ceiling",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 21,
+          "label": "Toilet and dressing-area cabinets",
+          "rows": [
+            {
+              "id": "toiletry-cabinets",
+              "label": "Toilet and dressing-area cabinets",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 22,
+          "label": "Plaster of Paris wall finishing",
+          "rows": [
+            {
+              "id": "pop-finishing",
+              "label": "Plaster of Paris wall finishing",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 23,
+          "label": "Interior painting",
+          "rows": [
+            {
+              "id": "interior-painting",
+              "label": "Interior painting",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 24,
+          "label": "Interior decoration",
+          "rows": [
+            {
+              "id": "interior-decoration",
+              "label": "Interior decoration",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        },
+        {
+          "sno": 25,
+          "label": "Raising the compound level",
+          "rows": [
+            {
+              "id": "compound-level",
+              "label": "Raising the compound level",
+              "calculation": "optional_dimensions_rate",
+              "customizable": true,
+              "rate": true
+            }
+          ]
+        }
+      ]
     }
   },
   "templates": {
@@ -16197,7 +16548,8 @@
     "residential_stilt_centre_line": "T21 Res CL Stilt",
     "residential_ground_centre_line": "T22 Res CL Ground",
     "residential_upper_centre_line": "T23 Res CL Upper",
-    "storage_shed": "T02 Normal Hall"
+    "storage_shed": "T02 Normal Hall",
+    "residential_renovations": "T14 Res Ground"
   },
   "commonExternalWorks": [
     "Water Supply and Sanitary Works",
