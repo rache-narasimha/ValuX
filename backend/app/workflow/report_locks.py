@@ -10,6 +10,9 @@ from ..business_time import tenant_date, tenant_today
 from . import service
 
 
+PROGRESS_COOLDOWN_MONTHS = 1
+
+
 def after_months(completed, months):
     day = tenant_date(completed)
     year, month_index = divmod(day.year * 12 + day.month - 1 + months, 12)
@@ -90,17 +93,18 @@ def progress_lock(database, linked, assigned_date):
     completed = previous["last_completed"] if previous else linked.get("last_completed_at") or linked.get("completed_at")
     if not completed:
         return None
-    until = after_months(completed, 1)
+    until = after_months(completed, PROGRESS_COOLDOWN_MONTHS)
     if min(tenant_today(), assigned_date) >= until:
         return None
     basis = "the previous Progress report" if previous else "the linked estimate"
     related_task = previous["task_code"] if previous else linked["task_code"]
+    unit = "month" if PROGRESS_COOLDOWN_MONTHS == 1 else "months"
     return {
         "code": "progress_recent",
         "relatedTaskId": related_task,
         "eligibleOn": until.isoformat(),
         "scope": f"{linked['id']}:{related_task}:{completed.isoformat()}",
-        "message": f"One calendar month must pass after {basis} was completed. Eligible from {until:%d %b %Y}.",
+        "message": f"Eligible from {until:%d %b %Y} ({PROGRESS_COOLDOWN_MONTHS} calendar {unit} after {basis} was completed).",
     }
 
 

@@ -1,0 +1,2 @@
+ALTER TABLE app.task_activities
+    ADD COLUMN IF NOT EXISTS seq BIGSERIAL;

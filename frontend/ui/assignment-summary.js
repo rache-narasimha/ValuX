@@ -35,12 +35,13 @@ export function paintWorkflowMix(host, mix, onSelect) {
 export function paintInstitutionDirectory(host, entries) {
   const metric = (label, value) => h("span", [h("small", label), h("strong", text(value))]);
   paint(host, entries.map(({ code, name, color, type, total, inProgress, onHold, outstanding }) => h("a", {
-    key: code, class: "institution-directory-row", href: `/tasks?institution=${encodeURIComponent(code)}&period=monthly`,
+    key: code, class: ["institution-directory-row", { "has-institution-finance": outstanding != null }],
+    href: `/tasks?institution=${encodeURIComponent(code)}&period=monthly`,
   }, [
     h("span", { class: "institution-monogram", style: { "--institution-color": color } }, code.slice(0, 4)),
     h("span", [h("strong", `${code} · ${name}`), h("small", type)]),
     metric("Total", total), metric("In progress", inProgress), metric("On hold", onHold),
-    metric("Outstanding", WorkflowUI.currency(outstanding)),
+    outstanding == null ? null : metric("Outstanding", WorkflowUI.currency(outstanding)),
     h("b", { "aria-hidden": "true" }, "›"),
   ])));
 }

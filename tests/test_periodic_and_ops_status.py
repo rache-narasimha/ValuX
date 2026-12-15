@@ -339,10 +339,11 @@ try:
             "BACKUP_R2_SECRET_ACCESS_KEY": "bkp-s",
             "OPS_GCP_PROJECT": "",
         },
-    ), patch.object(status_report, "_http_get", return_value=(200, b'{"ok": true}', 24)), patch.object(
+    ), patch.object(status_report, "_http_get", return_value=(200, b'{"ok": true, "db": true}', 24)) as http_mock, patch.object(
         status_report, "_tls_days_remaining", return_value=75
     ), patch.object(status_report, "_r2_client", side_effect=fake_r2):
         rep = status_report.collect_status_report(base_url="https://app.valuxtech.com")
+        assert http_mock.call_args_list[0][0][0] == "https://app.valuxtech.com/api/health?db=1"
         for chk in rep["checks"]:
             assert chk.state != "FAIL", f"Unexpected FAIL in {chk.name}: {chk.summary} ({chk.detail})"
         by_name = {chk.name: chk for chk in rep["checks"]}

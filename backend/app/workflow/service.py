@@ -15,6 +15,8 @@ from psycopg.types.json import Jsonb
 
 from ..auth.database import connection
 from ..business_time import TENANT_TIME_ZONE, TENANT_TIME_ZONE_NAME, add_working_days, tenant_date, tenant_today
+from .notifications import UNACKNOWLEDGED_TASK_CONDITION_SQL
+from .payment_activity import visible_activities
 
 
 STATUSES = ("Unassigned", "In Progress", "On Hold", "Completed", "Closed", "Cancelled")
@@ -23,6 +25,10 @@ PAYMENT_OUTSTANDING = "Partially Received,Pending"
 PAYMENT_FEE_RECORDED = "fee-recorded"
 PAYMENT_BASIS_SQL = "COALESCE(p.agreed_fee, p.estimated_fee)"
 PAYMENT_PAID_SQL = "COALESCE(p.received_amount, 0)"
+PAYMENT_FOLLOW_UP_SQL = (
+    "t.status = 'Completed' "
+    f"AND ({PAYMENT_BASIS_SQL} IS NULL OR {PAYMENT_PAID_SQL} < {PAYMENT_BASIS_SQL})"
+)
 PAYMENT_OVERDUE_SQL = (
     f"t.status <> 'Cancelled' "
     f"AND p.due_date < (CURRENT_TIMESTAMP AT TIME ZONE '{TENANT_TIME_ZONE_NAME}')::date "
@@ -111,10 +117,11 @@ def period_timestamps(period_value: Any, reference_value: Any = None) -> tuple[d
 
 
 def _money(value: Any) -> Decimal | None:
-    if value is None or _text(value) == "":
+    text = "" if value is None else str(value).strip()
+    if not text:
         return None
     try:
-        amount = Decimal(_text(value).replace(",", ""))
+        amount = Decimal(text.replace(",", ""))
     except (InvalidOperation, ValueError) as error:
         raise WorkflowError("Payment amounts must be valid positive numbers or left blank.") from error
     if not amount.is_finite() or amount < 0:
@@ -242,12 +249,20 @@ def _payment_values(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _task_payload(row: dict[str, Any], activities: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def can_view_payment(row: dict[str, Any], session: dict[str, Any] | None) -> bool:
+    """Allow employees to see payment details only for their current assignments."""
+    return session is None or session["role"] == "father" or (
+        session["role"] == "employee" and row.get("assignee_user_id") is not None
+        and str(row["assignee_user_id"]) == str(session["user_id"])
+    )
+
+
+def _task_payload(row: dict[str, Any], activities: list[dict[str, Any]] | None = None, *, session=None) -> dict[str, Any]:
     group, _code, label = REPORTS[row["report_key"]]
     if row.get("report_group") == "revaluation":
         group = "revaluation"
         label = label.replace("Valuation", "Re-Valuation")
-    payment = _payment_values(row)
+    payment_visible = can_view_payment(row, session)
     # Estimation freshness is persisted in task_artifacts.stale_at whenever its
     # canonical draft fingerprint changes. Comparing old stored fingerprints
     # here would permanently reject XLSX artifacts created before that rule.
@@ -299,6 +314,14 @@ def _task_payload(row: dict[str, Any], activities: list[dict[str, Any]] | None =
         "completedAt": _iso(row.get("completed_at")),
         "closedAt": _iso(row.get("closed_at")),
         "reopenedAt": _iso(row.get("reopened_at")),
+        "requiresTransferAck": bool(row.get("requires_transfer_ack")),
+        "requiresAssigneeAck": bool(
+            row.get("needs_assignee_ack")
+            and session is not None
+            and not session.get("read_only")
+            and row.get("assignee_user_id") is not None
+            and str(row["assignee_user_id"]) == str(session["user_id"])
+        ),
         "preparationSource": (row.get("effective_preparation_source") if row["report_group"] in {"progress", "completion"}
                               else row.get("preparation_source")) or "",
         "templateDownloadedAt": _iso(row.get("template_downloaded_at")),
@@ -307,7 +330,7 @@ def _task_payload(row: dict[str, Any], activities: list[dict[str, Any]] | None =
         "completionLockedAt": _iso(row.get("completion_blocked_at")),
         "createdAt": _iso(row["created_at"]),
         "updatedAt": _iso(row["updated_at"]),
-        "payment": payment,
+        "payment": _payment_values(row) if payment_visible else None,
         "latestDocx": None,
         "finalDocx": None,
         "latestXlsx": None,
@@ -319,7 +342,7 @@ def _task_payload(row: dict[str, Any], activities: list[dict[str, Any]] | None =
         "progressSummary": (row.get("latest_revision_payload") or {}).get("summary"),
         "retrospectiveReady": _retrospective_attachment(row),
         "ownPreparationSource": row.get("preparation_source") or "",
-        "activity": activities or [],
+        "activity": (activities or []) if payment_visible else visible_activities(activities or []),
     }
     latest = _artifact_payload(row, "latest")
     final = _artifact_payload(row, "final")
@@ -424,7 +447,9 @@ TASK_SELECT = """
            selected_snapshot.property_subtype AS snapshot_property_subtype,
            selected_snapshot.total_estimated_cost AS snapshot_total_estimated_cost,
            selected_revision.payload -> 'summary' -> 'identityVersion' AS snapshot_identity_version,
-           snapshot_rows.items AS snapshot_items
+           snapshot_rows.items AS snapshot_items,
+           COALESCE(transfer_state.requires_transfer_ack, FALSE) AS requires_transfer_ack,
+           COALESCE(transfer_state.needs_assignee_ack, FALSE) AS needs_assignee_ack
     FROM app.tasks t
     LEFT JOIN app.tasks linked ON linked.id = t.linked_estimation_task_id
     LEFT JOIN app.tasks ref_est ON ref_est.id = t.reference_estimation_task_id
@@ -460,6 +485,37 @@ TASK_SELECT = """
         FROM app.estimation_snapshot_items i
         WHERE i.snapshot_id = selected_snapshot.id
     ) snapshot_rows ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT
+            (
+                t.status IN ('In Progress', 'On Hold')
+                AND t.assignee_user_id IS NOT NULL
+                AND latest_assign.event_type = 'assignment'
+                AND LEFT(latest_assign.message, 22) = 'Task transferred from '
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM app.task_activities ack
+                    WHERE ack.task_id = t.id
+                      AND ack.actor_user_id = t.assignee_user_id
+                      AND ack.event_type = 'note'
+                      AND ack.seq > latest_assign.seq
+                )
+            ) AS requires_transfer_ack,
+            (
+                t.status = 'In Progress'
+                AND t.assignee_user_id IS NOT NULL
+                AND latest_assign.actor_user_id IS DISTINCT FROM t.assignee_user_id
+                AND """ + UNACKNOWLEDGED_TASK_CONDITION_SQL + """
+            ) AS needs_assignee_ack
+        FROM (
+            SELECT a.event_type, a.actor_user_id, a.message, a.seq, a.created_at
+            FROM app.task_activities a
+            WHERE a.task_id = t.id
+              AND a.event_type IN ('created', 'assignment')
+            ORDER BY a.seq DESC
+            LIMIT 1
+        ) latest_assign
+    ) transfer_state ON TRUE
 """
 
 
@@ -476,7 +532,7 @@ def _activity_payload(row: dict[str, Any]) -> dict[str, Any]:
 
 def _activities(database, task_id: uuid.UUID) -> list[dict[str, Any]]:
     rows = database.execute(
-        "SELECT * FROM app.task_activities WHERE task_id = %s ORDER BY created_at ASC, id ASC",
+        "SELECT * FROM app.task_activities WHERE task_id = %s ORDER BY created_at ASC, seq ASC, id ASC",
         (task_id,),
     ).fetchall()
     return [_activity_payload(row) for row in rows]
@@ -487,8 +543,8 @@ def _activity(database, task_id: uuid.UUID, actor: dict[str, Any], event_type: s
     database.execute(
         """
         INSERT INTO app.task_activities
-            (id, task_id, event_type, actor_user_id, actor_name_snapshot, message, details)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
+            (id, task_id, event_type, actor_user_id, actor_name_snapshot, message, details, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, clock_timestamp())
         """,
         (activity_id, task_id, event_type, actor["id"], actor["name"], message, Jsonb(details or {})),
     )
@@ -739,12 +795,12 @@ def query_task_detail(database, task_code: str):
     return task, activity, linked
 
 
-def task_detail_payload(queries) -> dict[str, Any]:
+def task_detail_payload(queries, *, session=None) -> dict[str, Any]:
     task, activity, linked = queries
     row = task.fetchone()
     if not row:
         raise WorkflowError("Task not found.", 404, "not_found")
-    result = _task_payload(row, [_activity_payload(event) for event in activity.fetchall()])
+    result = _task_payload(row, [_activity_payload(event) for event in activity.fetchall()], session=session)
     children = linked.fetchall()
     if row["report_group"] == "estimation":
         result["linkedReports"] = [
@@ -759,11 +815,11 @@ def task_detail_payload(queries) -> dict[str, Any]:
     return result
 
 
-def get_task(task_code: str) -> dict[str, Any]:
+def get_task(task_code: str, *, session=None) -> dict[str, Any]:
     with connection(autocommit=True) as database:
         with database.pipeline():
             queries = query_task_detail(database, task_code)
-        return task_detail_payload(queries)
+        return task_detail_payload(queries, session=session)
 
 
 DASHBOARD_PAGE_SIZE = 100
@@ -776,10 +832,10 @@ def query_task_page(database, limit, offset, *, where="", order="", params=()):
     )
 
 
-def task_page_payload(rows, total, limit, offset=0):
+def task_page_payload(rows, total, limit, offset=0, *, session=None):
     return {
         "total": total,
-        "items": [_task_payload(row) for row in rows],
+        "items": [_task_payload(row, session=session) for row in rows],
         "hasMore": offset + limit < total,
     }
 
@@ -819,11 +875,16 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
         if value and not (key == "group" and value == "all"):
             conditions.append(clause)
             params.append(value)
-    if options.get("assignedToMe") == "1":
+    role = session.get("role") if session else None
+    employee_payments = role == "employee" and options.get("view") == "payments"
+    own_assignments = employee_payments or options.get("assignedToMe") == "1"
+    if own_assignments:
         if not session:
             raise WorkflowError("Sign in to filter your assignments.", 403, "forbidden")
         conditions.append("t.assignee_user_id = %s")
         params.append(session["user_id"])
+    if employee_payments:
+        conditions.append(PAYMENT_FOLLOW_UP_SQL)
     valuation_type = _text(options.get("valuationType"))
     if valuation_type:
         if options.get("group") not in {"valuation", "revaluation"} or valuation_type not in {"general", "agricultural"}:
@@ -849,7 +910,11 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
         ELSE t.report_key END"""
     search = _text(options.get("search"))
     if search:
-        conditions.append(f"CONCAT_WS(' ', t.task_code, t.report_key, t.report_group, ({report_label_case}), t.customer_name, t.property_brief, t.assignee_name_snapshot, t.institution_name_snapshot, t.institution_code_snapshot, t.branch, t.status, t.hold_reason, ({PAYMENT_STATUS_SQL}), CASE WHEN {PAYMENT_OVERDUE_SQL} THEN 'Overdue' END) ILIKE %s")
+        searchable_payment = f"CONCAT_WS(' ', ({PAYMENT_STATUS_SQL}), CASE WHEN {PAYMENT_OVERDUE_SQL} THEN 'Overdue' END)"
+        if role == "employee":
+            searchable_payment = f"CASE WHEN t.assignee_user_id = %s THEN {searchable_payment} END"
+            params.append(session["user_id"])
+        conditions.append(f"CONCAT_WS(' ', t.task_code, t.report_key, t.report_group, ({report_label_case}), t.customer_name, t.property_brief, t.assignee_name_snapshot, t.institution_name_snapshot, t.institution_code_snapshot, t.branch, t.status, t.hold_reason, {searchable_payment}) ILIKE %s")
         params.append(f"%{search}%")
     date_basis = _text(options.get("dateBasis")) or "assigned"
     status_dates = {"Completed": "completed_at", "Closed": "closed_at"}
@@ -867,11 +932,13 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
             params.extend(bounds)
     payment_filter = _text(options.get("payment"))
     payment_filter = {"Received": "Fully Received", "Partially Received,Received": PAYMENT_RECEIVED}.get(payment_filter, payment_filter)
-    role = session.get("role") if session else None
-    employee_outstanding = role == "employee" and options.get("assignedToMe") == "1"
+    employee_outstanding = role == "employee" and own_assignments
     collection_filter = payment_filter in {PAYMENT_RECEIVED, PAYMENT_OUTSTANDING, PAYMENT_FEE_RECORDED}
     if collection_filter and role != "father" and not (payment_filter == PAYMENT_OUTSTANDING and employee_outstanding):
         raise WorkflowError("Only the CEO can view firm-wide payment collections. Employees can view their own outstanding payments.", 403, "forbidden")
+    if payment_filter and role == "employee" and not own_assignments:
+        conditions.append("t.assignee_user_id = %s")
+        params.append(session["user_id"])
     payment_scope = options.get("paymentScope")
     if collection_filter or payment_filter == "Overdue" or payment_scope in {"active", "all"}:
         conditions.append("t.status <> 'Cancelled'")
@@ -907,28 +974,35 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
             count_result = database.execute(f"SELECT COUNT(*) AS count FROM app.tasks t LEFT JOIN app.tasks linked ON linked.id = t.linked_estimation_task_id LEFT JOIN app.task_payments p ON p.task_id = t.id{where}", tuple(params))
             items_result = query_task_page(database, limit, offset, where=where, order=order, params=params)
         total, rows = count_result.fetchone()["count"], items_result.fetchall()
-    return task_page_payload(rows, total, limit, offset)
+    return task_page_payload(rows, total, limit, offset, session=session)
 
 
-def query_summary(database, group: str = "all"):
-    params: tuple[Any, ...] = ()
+def query_summary(database, group: str = "all", *, session=None):
+    params: list[Any] = []
+    follow_up_count = ""
+    payment_join = ""
+    if session and session["role"] == "employee":
+        follow_up_count = f", COUNT(*) FILTER (WHERE t.assignee_user_id = %s AND {PAYMENT_FOLLOW_UP_SQL}) AS payment_follow_up"
+        payment_join = " LEFT JOIN app.task_payments p ON p.task_id = t.id"
+        params.append(session["user_id"])
     where = ""
     if group and group != "all":
-        where = " WHERE report_group = %s"
-        params = (group,)
+        where = " WHERE t.report_group = %s"
+        params.append(group)
     return database.execute(
         f"""
-        SELECT status, COUNT(*) AS count,
-               COUNT(*) FILTER (WHERE hold_reason = 'Awaiting Review') AS awaiting_review
-        FROM app.tasks{where} GROUP BY status
+        SELECT t.status, COUNT(*) AS count,
+               COUNT(*) FILTER (WHERE t.hold_reason = 'Awaiting Review') AS awaiting_review
+               {follow_up_count}
+        FROM app.tasks t{payment_join}{where} GROUP BY t.status
         """,
-        params,
+        tuple(params),
     )
 
 
-def summary_payload(rows) -> dict[str, int]:
+def summary_payload(rows, *, session=None) -> dict[str, int]:
     counts = {row["status"]: row["count"] for row in rows}
-    return {
+    result = {
         "total": sum(counts.values()),
         "unassigned": counts.get("Unassigned", 0),
         "inProgress": counts.get("In Progress", 0),
@@ -938,11 +1012,14 @@ def summary_payload(rows) -> dict[str, int]:
         "closed": counts.get("Closed", 0),
         "cancelled": counts.get("Cancelled", 0),
     }
+    if session and session["role"] == "employee":
+        result["paymentFollowUp"] = sum(row["payment_follow_up"] for row in rows)
+    return result
 
 
-def summary(group: str = "all") -> dict[str, int]:
+def summary(group: str = "all", *, session=None) -> dict[str, int]:
     with connection(autocommit=True) as database:
-        return summary_payload(query_summary(database, group).fetchall())
+        return summary_payload(query_summary(database, group, session=session).fetchall(), session=session)
 
 
 def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
@@ -1199,7 +1276,7 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
                       {"lockKind": override_note["kind"], "relatedTaskId": override_note["relatedTaskId"],
                        "eligibleOn": override_note["eligibleOn"]})
         row = _task_row(database, task_code)
-        return _task_payload(row, _activities(database, task_id))
+        return _task_payload(row, _activities(database, task_id), session=session)
 
 
 def _mutate(task_code: str, payload: dict[str, Any], session: dict[str, Any], action) -> dict[str, Any]:
@@ -1225,7 +1302,7 @@ def _mutate(task_code: str, payload: dict[str, Any], session: dict[str, Any], ac
                 event = "reopened"
             if event:
                 _revaluation_activity(database, updated, actor, event)
-        return _task_payload(updated, _activities(database, updated["id"]))
+        return _task_payload(updated, _activities(database, updated["id"]), session=session)
 
 
 def add_note(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
@@ -1424,6 +1501,8 @@ def complete(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -
 
 def update_payment(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
     def action(database, row, actor, values):
+        if not can_view_payment(row, session):
+            raise WorkflowError("Only the assignee or CEO can update this task's payment.", 403, "forbidden")
         if row["status"] in {"Closed", "Cancelled"}:
             raise WorkflowError(f"Payment cannot be updated for a {row['status'].lower()} task.", 409, "invalid_transition")
         estimated = _money(values.get("estimated"))
@@ -1452,29 +1531,45 @@ def update_payment(task_code: str, payload: dict[str, Any], session: dict[str, A
         _activity(database, row["id"], actor, "payment", f"Payment updated: {status_label}; outstanding {outstanding}.",
                   notification="payment" if changed_fields and not automatic else None)
         if note:
-            _activity(database, row["id"], actor, "note", note)
+            _activity(database, row["id"], actor, "note", note, {"paymentNote": True})
     return _mutate(task_code, payload, session, action)
 
 
 def close(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
+    preview_storage_keys: list[tuple[str, str]] = []
+
     def action(database, row, actor, values):
+        from ..reports import service as report_service
+
+        if not can_view_payment(row, session):
+            raise WorkflowError("Only the assignee or CEO can close this task.", 403, "forbidden")
         payment = _payment_values(row)
         if row["status"] != "Completed" or payment["status"] != "Fully Received" or payment["outstanding"] != 0:
             raise WorkflowError("Complete the report and settle the full agreed or estimated fee before closing the request.", 409, "invalid_transition")
         if not row.get("latest_artifact_id"):
             raise WorkflowError("The retained final report is missing.", 409, "artifact_missing")
         _update_task(database, row["id"], "status = 'Closed', closed_at = NOW(), final_artifact_id = latest_artifact_id", ())
+        report_service.purge_task_preview_pdfs(database, row["id"], preview_storage_keys)
         note = _text(values.get("note"))
         automatic = not note and record_ceo_change(database, row, actor, ["task status (Completed to Closed)"], notification="closed")
         _activity(database, row["id"], actor, "status", "Request closed after payment settlement.",
                   notification=None if automatic else "closed")
         if note:
-            _activity(database, row["id"], actor, "note", note)
-    return _mutate(task_code, payload, session, action)
+            _activity(database, row["id"], actor, "note", note, {"paymentNote": True})
+    result = _mutate(task_code, payload, session, action)
+    if preview_storage_keys:
+        from ..reports import service as report_service
+
+        report_service._delete_physical(preview_storage_keys)
+    return result
 
 
 def cancel(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> dict[str, Any]:
+    preview_storage_keys: list[tuple[str, str]] = []
+
     def action(database, row, actor, values):
+        from ..reports import service as report_service
+
         employee = actor["role"] == "employee"
         if actor["role"] != "father" and not (
             employee and row["assignee_user_id"] == actor["id"] and row["status"] in {"In Progress", "On Hold"}
@@ -1489,13 +1584,19 @@ def cancel(task_code: str, payload: dict[str, Any], session: dict[str, Any]) -> 
         if row["status"] in {"Closed", "Cancelled"}:
             raise WorkflowError("This task can no longer be cancelled.", 409, "invalid_transition")
         _update_task(database, row["id"], "status = 'Cancelled', hold_reason = NULL, cancellation_reason = %s", (reason,))
+        report_service.purge_task_preview_pdfs(database, row["id"], preview_storage_keys)
         _activity(database, row["id"], actor, "cancelled", f"Task cancelled. Reason: {reason}.",
                   notification="employee_cancelled" if employee else None)
         if note:
             _activity(database, row["id"], actor, "note", note)
         else:
             record_ceo_change(database, row, actor, [f"task status (Cancelled: {reason})"])
-    return _mutate(task_code, payload, session, action)
+    result = _mutate(task_code, payload, session, action)
+    if preview_storage_keys:
+        from ..reports import service as report_service
+
+        report_service._delete_physical(preview_storage_keys)
+    return result
 
 
 def _employee_reopen_deadline(row: dict[str, Any]) -> date | None:
@@ -1589,7 +1690,7 @@ def eligible_valuations(options, session=None):
         items = []
         actor = _actor(session) if session else None
         for row in rows:
-            item = _task_payload(row)
+            item = _task_payload(row, session=session)
             if not loan_reference:
                 restriction = report_locks.valuation_lock(database, row["id"])
                 if restriction and not approvals.approved(database, actor, "revaluation", restriction["scope"]):
@@ -1665,7 +1766,7 @@ def eligible_estimations(
         items = []
         actor = _actor(session) if session else None
         for row in rows:
-            item = _task_payload(row)
+            item = _task_payload(row, session=session)
             if report_key == "progress" or row.get("completion_blocked_at"):
                 restriction = report_locks.progress_lock(database, row, assigned_date)
                 if restriction and not approvals.approved(database, actor, "progress", restriction.get("scope")):
@@ -1674,7 +1775,7 @@ def eligible_estimations(
     return {"total": total, "items": items, "hasMore": offset + limit < total}
 
 
-def progress_reports_for(estimation_task_code: str) -> list[dict[str, Any]]:
+def progress_reports_for(estimation_task_code: str, *, session=None) -> list[dict[str, Any]]:
     """Return retained linked report summaries without loading unrelated tasks."""
     with connection() as database:
         estimation = _task_row(database, estimation_task_code)
@@ -1690,4 +1791,4 @@ def progress_reports_for(estimation_task_code: str) -> list[dict[str, Any]]:
             """,
             (estimation["id"],),
         ).fetchall()
-    return [_task_payload(row) for row in rows]
+    return [_task_payload(row, session=session) for row in rows]

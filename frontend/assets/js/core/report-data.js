@@ -12,7 +12,7 @@
   let retainedReadOnly = false;
   let initialDraft = window.__VALUX_BUSINESS_CONTEXT__?.reportDraft;
   const monitorReadOnly = () => Boolean(window.__VALUX_AUTH_CONTEXT__?.user?.readOnly || window.WorkflowAccess?.isReadOnly?.());
-  const retainedTask = () => ["Completed", "Closed"].includes(window.TaskStore?.get(taskCode)?.status);
+  const retainedTask = () => Boolean(taskCode) && ["Completed", "Closed"].includes(window.TaskStore?.get(taskCode)?.status);
   const readOnly = () => monitorReadOnly() || retainedReadOnly || retainedTask();
 
   function localLoad(key) {

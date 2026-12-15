@@ -6,6 +6,7 @@
   const images = new URL("../../images/", document.currentScript.src);
   let durableSummary = window.__VALUX_BUSINESS_CONTEXT__?.summary || null;
   let approvalAttention = false;
+  let assignmentAttention = { count: 0, taskCode: "", customer: "" };
   const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
   const brandWordmark = '<span class="sln-wordmark">Consultancy &amp; <span class="sln-wordmark-accent">Engineering Services</span></span>';
   function logo(placement) {
@@ -70,6 +71,10 @@
     return tasks().filter((task) => (!window.WorkflowAccess || WorkflowAccess.visible(task)) && (!status || task.status === status)).length;
   }
 
+  function employeePayments() {
+    return window.__VALUX_AUTH_CONTEXT__?.user?.role === "employee";
+  }
+
   async function refreshSummary() {
     if (!window.BusinessApi || !window.__VALUX_AUTH_CONTEXT__?.user) {
       installSidebar();
@@ -88,7 +93,9 @@
     if (target === "dashboard") return path === "/";
     if (target === "practice") return path === "/practice" || search.includes("practice=1");
     if (target === "institutions") return path === "/tasks" && search.includes("view=institutions");
-    if (target === "payments") return path === "/tasks" && search.includes("status=Completed");
+    if (target === "payments") return path === "/tasks" && (employeePayments()
+      ? new URLSearchParams(search).get("view") === "payments"
+      : search.includes("status=Completed"));
     if (target === "reports") return path === "/tasks" && search.includes("status=Closed");
     if (target === "settings") return path === "/settings/institutions";
     if (target === "assignments") return path.startsWith("/tasks") && !activeFor(path, search, "institutions") && !activeFor(path, search, "payments") && !activeFor(path, search, "reports");
@@ -108,7 +115,7 @@
   function headerShortcuts() {
     const path = location.pathname.replace(/\/$/, "") || "/";
     const dashboard = path === "/" ? "" : "/";
-    const shortcut = (icon, label, title, target) => `<a class="header-section-link" href="${dashboard}#${target}" aria-label="${label}" title="${title}"><span class="app-inline-icon">${icons[icon]}</span><span class="header-section-label">${label}</span></a>`;
+    const shortcut = (icon, label, title, href) => `<a class="header-section-link" href="${href}" aria-label="${label}" title="${title}"><span class="app-inline-icon">${icons[icon]}</span><span class="header-section-label">${label}</span></a>`;
     let context = "";
     if (path === "/tasks") {
       const writable = !window.__VALUX_AUTH_CONTEXT__?.user?.readOnly;
@@ -119,12 +126,15 @@
       context = '<a class="header-context-link" href="/">← Dashboard</a>';
     }
     const ceo = window.__VALUX_AUTH_CONTEXT__?.user?.role === "father";
-    const payments = shortcut("payment", "Payments", ceo ? "Income &amp; Payments" : "Payment tracking", ceo ? "dashboard-finance" : "payment-dashboard-card");
-    return `${context}${payments}${shortcut("activity", "Activity", "Recent activity", "recent-activity-card")}`;
+    const payments = shortcut("payment", "Payments", ceo ? "Income &amp; Payments" : "Payment tracking",
+      ceo ? `${dashboard}#dashboard-finance` : "/tasks?view=payments");
+    return `${context}${payments}${shortcut("activity", "Activity", "Recent activity", `${dashboard}#recent-activity-card`)}`;
   }
 
   function sidebarNavigation() {
     const assignmentActive = activeFor(location.pathname, location.search, "assignments");
+    const paymentsHref = employeePayments() ? "/tasks?view=payments" : "/tasks?status=Completed";
+    const paymentsCount = employeePayments() ? (durableSummary?.paymentFollowUp ?? "") : count("Completed");
     return `<nav class="application-navigation" aria-label="Application navigation">
       ${navLink({ key: "dashboard", label: "Dashboard", href: "/" })}
       <details class="assignment-navigation"${assignmentActive ? " open" : ""}>
@@ -134,7 +144,7 @@
       ${approvalNavigation()}
       ${navLink({ key: "practice", label: "Practice forms", href: "/practice" })}
       ${navLink({ key: "institutions", label: "Institutions", href: "/tasks?view=institutions" })}
-      ${navLink({ key: "payments", label: "Payments", href: "/tasks?status=Completed", badge: count("Completed") })}
+      ${navLink({ key: "payments", label: "Payments", href: paymentsHref, badge: paymentsCount })}
       ${navLink({ key: "reports", label: "Reports", href: "/tasks?status=Closed" })}
       ${navLink({ key: "settings", label: "Settings", href: "/settings/institutions", fatherOnly: true })}
     </nav>`;
@@ -162,6 +172,36 @@
     </a>`;
   }
 
+  function applyAssignmentLink(headerPrompt) {
+    if (!headerPrompt) return;
+    const count = Number(assignmentAttention.count || 0);
+    headerPrompt.hidden = count <= 0;
+    if (count <= 0) return;
+    const label = count === 1 && assignmentAttention.taskCode
+      ? `New assignment · ${assignmentAttention.taskCode}`
+      : `${count} new assignments`;
+    const href = count === 1 && assignmentAttention.taskCode
+      ? `/tasks/detail?id=${encodeURIComponent(assignmentAttention.taskCode)}`
+      : "/tasks?assignedToMe=1&status=In+Progress";
+    const description = count === 1 && assignmentAttention.taskCode
+      ? `${assignmentAttention.taskCode}${assignmentAttention.customer ? ` (${assignmentAttention.customer})` : ""} — open to acknowledge`
+      : `${count} assigned tasks awaiting acknowledgement`;
+    headerPrompt.href = href;
+    headerPrompt.title = description;
+    headerPrompt.setAttribute("aria-label", description);
+    const labelNode = headerPrompt.querySelector(".assignment-header-label");
+    if (labelNode) labelNode.textContent = label;
+  }
+
+  function setAssignmentAttention(data) {
+    assignmentAttention = {
+      count: Number(data?.count || 0),
+      taskCode: String(data?.taskCode || ""),
+      customer: String(data?.customer || ""),
+    };
+    applyAssignmentLink(document.querySelector(".assignment-header-link"));
+  }
+
   function setApprovalAttention(active) {
     approvalAttention = Boolean(active);
     const headerPrompt = document.querySelector(".approval-header-link");
@@ -180,15 +220,19 @@
 
   function headerMarkup(report = null) {
     const identity = window.__VALUX_AUTH_CONTEXT__?.user || {};
+    const writable = !identity.readOnly;
     const section = !report && location.pathname !== "/requests" && approvalSection();
-    const approvalPrompt = section ? `<a class="approval-header-link" href="/requests" aria-label="Check ${section.label}" title="Check ${section.label}"${approvalAttention ? "" : " hidden"}>
-      <span class="app-inline-icon">${section.icon}</span><span class="approval-header-label">Check ${section.label}</span>
+    const assignmentPrompt = writable ? `<a class="header-attention-link assignment-header-link" href="/tasks?assignedToMe=1&amp;status=In+Progress" aria-label="Check assigned tasks" title="Check assigned tasks" hidden>
+      <span class="app-inline-icon">${icons.assignments}</span><span class="header-attention-label assignment-header-label">New assignment</span>
+    </a>` : "";
+    const approvalPrompt = section ? `<a class="header-attention-link approval-header-link" href="/requests" aria-label="Check ${section.label}" title="Check ${section.label}"${approvalAttention ? "" : " hidden"}>
+      <span class="app-inline-icon">${section.icon}</span><span class="header-attention-label approval-header-label">Check ${section.label}</span>
     </a>` : "";
     return `<button class="mobile-menu-button" type="button" aria-label="Open application navigation">${icons.menu}</button>
       <a class="brand" href="/" aria-label="SLN Consultancy &amp; Engineering Services dashboard">${logo("header")}${brandWordmark}</a>
       ${report ? `<div class="report-shell-title"><strong>${report.title}</strong><small>${report.description}</small></div>` : ""}
+      <div class="header-attention-group" aria-live="polite">${assignmentPrompt}${approvalPrompt}</div>
       <nav class="header-shortcuts" aria-label="Quick navigation">${headerShortcuts()}</nav>
-      ${approvalPrompt}
       <div class="top-actions"><button class="appearance-toggle" type="button" data-appearance-toggle data-appearance-icon-only></button>
       <div class="notification-menu"><button class="notification-bell" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notification-panel">${icons.bell}<span class="notification-count" hidden></span></button>
         <section class="notification-panel" id="notification-panel" aria-label="Notifications" hidden><div class="notification-heading"><h2>Notifications</h2><button type="button" data-notifications-read-all>Mark all as read</button></div><div class="notification-list"></div><button type="button" class="notification-more" hidden>Load more</button><p class="notification-feedback" role="status"></p></section></div>
@@ -214,6 +258,7 @@
     };
     header.classList.add("app-header", "shared-app-header");
     header.innerHTML = headerMarkup(report);
+    applyAssignmentLink(header.querySelector(".assignment-header-link"));
   }
 
   function installSidebarBackground(sidebar, toggle) {
@@ -329,7 +374,7 @@
     });
   }
 
-  window.AppShell = { install, icons, updateUser, installSidebarBackground, setApprovalAttention };
+  window.AppShell = { install, icons, updateUser, installSidebarBackground, setApprovalAttention, setAssignmentAttention };
   window.addEventListener("sln:tasks-changed", (event) => {
     if (!event.detail?.initialDashboardSummary || !durableSummary) refreshSummary();
   });

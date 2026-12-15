@@ -3,6 +3,7 @@
   "use strict";
 
   let activeTaskId = "";
+  let saving = false;
 
   function modal() {
     let element = document.getElementById("shared-payment-modal");
@@ -34,7 +35,7 @@
     document.getElementById("shared-payment-outstanding").textContent = summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding);
     document.getElementById("shared-payment-state").textContent = TaskStore.paymentStatusLabel(summary);
     const close = document.getElementById("shared-close-request");
-    close.disabled = task.status !== "Completed" || summary.status !== "Fully Received" || summary.outstanding !== 0;
+    close.disabled = saving || task.status !== "Completed" || summary.status !== "Fully Received" || summary.outstanding !== 0;
     const reason = task.status !== "Completed"
       ? "Complete the report task to enable closing."
       : summary.outstanding === null
@@ -67,29 +68,47 @@
 
   function bindModal(element) {
     const form = element.querySelector("#shared-payment-form");
-    element.querySelectorAll("[data-close-shared-payment]").forEach((button) => button.addEventListener("click", close));
-    element.addEventListener("click", (event) => { if (event.target === element) close(); });
+    const saveButton = form.querySelector("button[type=submit]");
+    const closeButton = form.querySelector("#shared-close-request");
+    const dismissButtons = element.querySelectorAll("[data-close-shared-payment]");
+    dismissButtons.forEach((button) => button.addEventListener("click", () => { if (!saving) close(); }));
+    element.addEventListener("click", (event) => { if (!saving && event.target === element) close(); });
     ["shared-payment-estimated", "shared-payment-agreed", "shared-payment-received", "shared-payment-due"].forEach((id) => document.getElementById(id).addEventListener("input", refreshSummary));
-    form.addEventListener("submit", async (event) => {
+    async function submit(closeRequest) {
+      if (saving || !activeTaskId || !form.reportValidity()) return;
+      const taskId = activeTaskId;
+      saving = true;
+      form.setAttribute("aria-busy", "true");
+      saveButton.disabled = closeButton.disabled = true;
+      dismissButtons.forEach((button) => { button.disabled = true; });
+      try {
+        await TaskStore.updatePayment(taskId, values());
+        if (closeRequest) {
+          await TaskStore.close(taskId, "Payment settled and request closed.");
+          window.location.replace("/");
+        } else {
+          close();
+          notify();
+        }
+      } catch (error) {
+        showError(error);
+      } finally {
+        saving = false;
+        form.removeAttribute("aria-busy");
+        saveButton.disabled = false;
+        dismissButtons.forEach((button) => { button.disabled = false; });
+        refreshSummary();
+      }
+    }
+    form.addEventListener("submit", (event) => {
       event.preventDefault();
-      try {
-        if (!form.reportValidity()) return;
-        await TaskStore.updatePayment(activeTaskId, values());
-        close();
-        notify();
-      } catch (error) { showError(error); }
+      submit(false);
     });
-    document.getElementById("shared-close-request").addEventListener("click", async () => {
-      try {
-        if (!form.reportValidity()) return;
-        await TaskStore.updatePayment(activeTaskId, values());
-        await TaskStore.close(activeTaskId, "Payment settled and request closed.");
-        window.location.replace("/");
-      } catch (error) { showError(error); }
-    });
+    closeButton.addEventListener("click", () => submit(true));
   }
 
   function open(taskId) {
+    if (saving) return;
     const task = TaskStore.get(taskId);
     if (!task || !WorkflowAccess.can("updatePayment", task)) return;
     activeTaskId = task.id;
@@ -98,7 +117,7 @@
     for (const key of ["estimated", "agreed", "received"]) {
       const input = document.getElementById(`shared-payment-${key}`);
       NumericEntry.reset(input);
-      input.value = task.payment[key] || "";
+      input.value = task.payment[key] ?? "";
     }
     document.getElementById("shared-payment-due").value = task.payment.dueDate || "";
     document.getElementById("shared-payment-note").value = "";

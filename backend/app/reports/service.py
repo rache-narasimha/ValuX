@@ -519,7 +519,7 @@ def cached_general_report(task_code, session, payload, *, preview=False, pdf=Fal
         result = {"ok": True, "download": f'/api/tasks/{task_code}/artifacts/{selected["artifact_id"]}/download' + ("?download=1" if pdf else ""),
                   "filename": selected["original_filename"], "registered": not pdf, "reused": True}
     _delete_physical(remove_keys)
-    result["task"] = workflow_service.get_task(task_code)
+    result["task"] = workflow_service.get_task(task_code, session=session)
     return result
 
 
@@ -1257,20 +1257,43 @@ def register_artifact(
                 """,
                 (artifact_id, task["id"], file_id, revision_id, artifact_type, source, actor["id"], input_fingerprint),
             )
-            if artifact_type == "preview_pdf" and preview_token:
-                previous_input = preview_input if task["report_key"] == "estimation" and preview_input is not None else input_fingerprint
-                database.execute(
+            if artifact_type == "preview_pdf":
+                stale_previews = database.execute(
                     """
-                    UPDATE app.report_drafts
-                    SET input_fingerprint = %s,
-                        preview_fingerprint = %s,
-                        preview_token = %s,
-                        preview_artifact_id = %s,
-                        updated_at = NOW()
-                    WHERE task_id = %s AND input_fingerprint = %s
+                    SELECT a.id AS artifact_id, sf.id AS file_id, sf.storage_backend, sf.storage_key
+                    FROM app.task_artifacts a
+                    JOIN app.stored_files sf ON sf.id = a.stored_file_id
+                    WHERE a.task_id = %s
+                      AND a.artifact_type = 'preview_pdf'
+                      AND a.id <> %s
+                      AND sf.removed_at IS NULL
                     """,
-                    (input_fingerprint, input_fingerprint, preview_token, artifact_id, task["id"], previous_input),
-                )
+                    (task["id"], artifact_id),
+                ).fetchall()
+                if stale_previews:
+                    database.execute(
+                        "UPDATE app.task_artifacts SET superseded_at = COALESCE(superseded_at, NOW()) WHERE id = ANY(%s)",
+                        ([item["artifact_id"] for item in stale_previews],),
+                    )
+                    database.execute(
+                        "UPDATE app.stored_files SET removed_at = NOW() WHERE id = ANY(%s)",
+                        ([item["file_id"] for item in stale_previews],),
+                    )
+                    remove_keys.extend((item["storage_backend"], item["storage_key"]) for item in stale_previews)
+                if preview_token:
+                    previous_input = preview_input if task["report_key"] == "estimation" and preview_input is not None else input_fingerprint
+                    database.execute(
+                        """
+                        UPDATE app.report_drafts
+                        SET input_fingerprint = %s,
+                            preview_fingerprint = %s,
+                            preview_token = %s,
+                            preview_artifact_id = %s,
+                            updated_at = NOW()
+                        WHERE task_id = %s AND input_fingerprint = %s
+                        """,
+                        (input_fingerprint, input_fingerprint, preview_token, artifact_id, task["id"], previous_input),
+                    )
             if current:
                 previous = database.execute(
                     """
@@ -1322,7 +1345,7 @@ def register_artifact(
         _delete_physical(created_keys)
         raise
     _delete_physical(remove_keys)
-    result["task"] = workflow_service.get_task(task_code)
+    result["task"] = workflow_service.get_task(task_code, session=session)
     return result
 
 
@@ -1371,6 +1394,42 @@ def _revaluation_pins_artifact(database, artifact_id):
     ).fetchone() is not None
 
 
+def purge_task_preview_pdfs(database, task_id, storage_keys: list[StorageReference]) -> int:
+    """Retire transient preview_pdf files when a task closes or cancels."""
+    rows = database.execute(
+        """
+        SELECT a.id AS artifact_id, sf.id AS file_id, sf.storage_backend, sf.storage_key
+        FROM app.task_artifacts a
+        JOIN app.stored_files sf ON sf.id = a.stored_file_id
+        WHERE a.task_id = %s
+          AND a.artifact_type = 'preview_pdf'
+          AND sf.removed_at IS NULL
+        """,
+        (task_id,),
+    ).fetchall()
+    if not rows:
+        return 0
+    database.execute(
+        "UPDATE app.report_drafts SET preview_artifact_id = NULL WHERE task_id = %s AND preview_artifact_id = ANY(%s)",
+        (task_id, [item["artifact_id"] for item in rows]),
+    )
+    database.execute(
+        "UPDATE app.task_artifacts SET superseded_at = COALESCE(superseded_at, NOW()) WHERE id = ANY(%s)",
+        ([item["artifact_id"] for item in rows],),
+    )
+    database.execute(
+        "UPDATE app.stored_files SET removed_at = NOW() WHERE id = ANY(%s)",
+        ([item["file_id"] for item in rows],),
+    )
+    storage_keys.extend((item["storage_backend"], item["storage_key"]) for item in rows)
+    return len(rows)
+
+
+def _delete_physical_safe(storage_keys: list[StorageReference]) -> None:
+    if storage_keys:
+        _delete_physical(storage_keys)
+
+
 def remove_latest_artifact(task_code: str, session: dict[str, Any]) -> dict[str, Any]:
     actor = _actor(session)
     remove_keys: list[StorageReference] = []
@@ -1407,4 +1466,4 @@ def remove_latest_artifact(task_code: str, session: dict[str, Any]) -> dict[str,
             (uuid.uuid4(), task["id"], actor["id"], actor["name"], "Completed report attachment removed."),
         )
     _delete_physical(remove_keys)
-    return workflow_service.get_task(task_code)
+    return workflow_service.get_task(task_code, session=session)

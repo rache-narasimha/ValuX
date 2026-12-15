@@ -278,7 +278,7 @@
       });
       if (loadId !== linkedLoadId) return;
       linkedRows.push(...result.items.filter((item) => !linkedRows.some((existing) => existing.id === item.id)));
-      linkedOffset = linkedRows.length;
+      linkedOffset += result.items.length;
       renderLinkedResults(result.total);
       linkedMore.hidden = !result.hasMore;
     } catch (exception) {

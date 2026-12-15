@@ -44,19 +44,29 @@ function preparationBadge(task) {
   return h("span", { class: "soft-badge preparation-source" }, prefix + label);
 }
 
+function attentionDot(task) {
+  return task.requiresAssigneeAck
+    ? h("span", {
+      class: "task-attention-dot",
+      title: "Assigned to you — awaiting acknowledgement",
+      "aria-label": "Awaiting your acknowledgement",
+    })
+    : null;
+}
+
 function rowView(task, variant) {
   const assignee = task.assignee || "Unassigned";
   const hold = task.status === "On Hold" && task.holdReason
     ? h("span", { class: "task-secondary" }, text(task.holdReason)) : null;
   const dates = TaskStore.STATUS_DATE_FIELDS[task.status];
   const statusDate = dates ? task[dates] : null;
-  const payment = TaskStore.paymentSummary(task);
+  const payment = WorkflowAccess.can("viewPayment", task) ? TaskStore.paymentSummary(task) : null;
   const statusBadge = badge(task.status, "status");
-  const paymentParts = [
+  const paymentParts = payment ? [
     paymentBadge(payment),
     h("small", payment.outstanding === null ? "N/A" : `${WorkflowUI.currency(payment.outstanding)} due`),
     paymentControl(task),
-  ];
+  ] : [h("strong", { class: "payment-unavailable", "aria-label": "Payment: NA" }, "NA")];
   const institution = `${task.institutionName} · ${task.branch}`;
   const rowLink = h("a", {
     class: "task-row-link", href: taskUrl(task.id), "aria-hidden": "true", tabindex: -1,
@@ -68,7 +78,10 @@ function rowView(task, variant) {
     ]);
     return h("article", { class: "task-table-row", "data-task-id": task.id, key: task.id }, [
       rowLink,
-      h("div", { class: "task-table-id" }, [h("span", { class: "task-id" }, text(task.id)), dateNote(task.assignedDate, "Assigned")]),
+      h("div", { class: "task-table-id" }, [
+        h("span", { class: "task-id-line" }, [attentionDot(task), h("span", { class: "task-id" }, text(task.id))]),
+        dateNote(task.assignedDate, "Assigned"),
+      ]),
       h("div", { class: "task-table-person" }, [
         h("strong", text(task.customerName)), h("small", [`${text(task.reportLabel)} `, preparationBadge(task)]),
       ]),
@@ -86,7 +99,7 @@ function rowView(task, variant) {
   return h("article", { class: "task-row", "data-task-id": task.id, key: task.id }, [
     rowLink,
     h("div", { class: "task-row-main" }, [
-      h("p", { class: "task-id" }, text(task.id)), h("h3", text(task.customerName)),
+      h("p", { class: "task-id task-id-line" }, [attentionDot(task), text(task.id)]), h("h3", text(task.customerName)),
       h("p", { class: "task-row-report-type" }, text(task.reportLabel)), h("p", institution),
     ]),
     h("div", { class: "task-row-detail task-wide" }, [h("small", "Assigned to"), h("strong", assignee)]),
@@ -119,7 +132,7 @@ export function paintTaskBadges(host, task, canAssign, onAssign) {
         assignee, h("span", { "aria-hidden": "true" }, "›"),
       ])
       : h("span", { class: "soft-badge" }, assignee),
-    paymentBadge(TaskStore.paymentSummary(task), "Payment: "),
+    WorkflowAccess.can("viewPayment", task) ? paymentBadge(TaskStore.paymentSummary(task), "Payment: ") : null,
   ]);
 }
 

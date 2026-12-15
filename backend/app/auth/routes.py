@@ -5,6 +5,7 @@ import secrets
 import smtplib
 from http.cookies import SimpleCookie
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from ..business_time import tenant_today
 from ..whatsapp import config as whatsapp_config, contacts as whatsapp
@@ -157,10 +158,14 @@ def handle_get(handler, path: str) -> bool:
         handler.send_file(AUTH_PAGE, cache="no-store")
         return True
     if path == "/api/health":
-        from .database import healthcheck
+        query = parse_qs(urlsplit(handler.path).query)
+        if query.get("db") == ["1"]:
+            from .database import healthcheck
 
-        healthy = healthcheck()
-        handler.send_json({"ok": healthy}, 200 if healthy else 503)
+            healthy = healthcheck()
+            handler.send_json({"ok": healthy, "db": healthy}, 200 if healthy else 503)
+            return True
+        handler.send_json({"ok": True}, 200)
         return True
     if path == "/api/auth/context":
         csrf, headers = csrf_context(handler)

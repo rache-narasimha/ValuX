@@ -227,7 +227,7 @@ def _template_key(state: Mapping[str, Any], component: Mapping[str, Any], sheet:
 
 
 def _detail_specs(state: Mapping[str, Any], manifest: Mapping[str, Any]) -> list[DetailSpec]:
-    used_names: set[str] = set()
+    used_names = {"abstract"} if _uses_separate_abstract(state) else set()
     specs: list[DetailSpec] = []
     for record in component_labels(state):
         component, sheet = record["component"], record["sheet"]
@@ -276,19 +276,20 @@ def _detail_result(ws: Worksheet) -> DetailResult:
 
 
 def _copy_template_sheets(workbook, specs: Sequence[DetailSpec], manifest: Mapping[str, Any], separate_abstract: bool) -> dict[str, Worksheet]:
+    masters = workbook.worksheets
+    used_names = {sheet.title.lower() for sheet in masters} | {spec.name.lower() for spec in specs}
     pending: list[tuple[DetailSpec, Worksheet]] = []
     for index, spec in enumerate(specs, 1):
         source = workbook[manifest["templates"][spec.template_key]]
         copied = workbook.copy_worksheet(source)
-        copied.title = f"__output_{index:03d}"
+        copied.title = _clean_sheet_name(f"__output_{index:03d}", used_names)
         copied.freeze_panes = source.freeze_panes
         copied.sheet_view.showGridLines = source.sheet_view.showGridLines
         pending.append((spec, copied))
-    for sheet_name in list(workbook.sheetnames):
-        if sheet_name == "Abstract" and separate_abstract:
+    for sheet in masters:
+        if sheet.title == "Abstract" and separate_abstract:
             continue
-        if not sheet_name.startswith("__output_"):
-            del workbook[sheet_name]
+        workbook.remove(sheet)
     copies: dict[str, Worksheet] = {}
     for spec, copied in pending:
         copied.title = spec.name

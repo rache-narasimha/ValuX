@@ -223,7 +223,8 @@ button.payment-summary-bar:hover, .payment-summary-bar[aria-pressed="true"] {
 }
 .institution-directory { margin-top: 18px; }
 #institution-directory-list { display: grid; gap: 7px; }
-.institution-directory-row { display: grid; grid-template-columns: 48px minmax(220px, 1.7fr) repeat(4, minmax(90px, .7fr)) 16px; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); text-decoration: none; }
+.institution-directory-row { --institution-row-metrics: 3; display: grid; grid-template-columns: 48px minmax(220px, 1.7fr) repeat(var(--institution-row-metrics), minmax(90px, .7fr)) 16px; align-items: center; gap: 12px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); text-decoration: none; }
+.institution-directory-row.has-institution-finance { --institution-row-metrics: 4; }
 .institution-directory-row:hover { border-color: #e4a98c; background: var(--cream); }
 .institution-directory-row .institution-monogram { width: 42px; height: 42px; font-size: .62rem; }
 .institution-directory-row > span { display: grid; gap: 3px; }
@@ -312,6 +313,7 @@ html[data-theme="dark"] .action-strip-form { background: #33251f; border-color: 
   .metric-grid-five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .institution-chart { grid-template-columns: 1fr; }
   .institution-directory-row { grid-template-columns: 44px minmax(0, 1fr) repeat(2, minmax(72px, .5fr)) 14px; }
+  .institution-directory-row:not(.has-institution-finance) { grid-template-columns: 44px minmax(0, 1fr) minmax(72px, .5fr) 14px; }
   .institution-directory-row > span:nth-of-type(4), .institution-directory-row > span:nth-of-type(5) { display: none; }
 }
 
@@ -336,7 +338,7 @@ html[data-theme="dark"] .action-strip-form { background: #33251f; border-color: 
   .task-table-row .task-row-meta, .task-table-row .task-row-payment { grid-column: 1; }
   .task-table-action { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
   .institution-summary-cards { grid-template-columns: 1fr 1fr; }
-  .institution-directory-row { grid-template-columns: 42px minmax(0, 1fr) 14px; }
+  .institution-directory-row, .institution-directory-row:not(.has-institution-finance) { grid-template-columns: 42px minmax(0, 1fr) 14px; }
   .institution-directory-row > span:nth-of-type(n+3) { display: none; }
 }
 

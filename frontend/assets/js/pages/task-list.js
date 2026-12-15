@@ -31,6 +31,8 @@
   let directoryMode = false;
   let summaryMode = false;
   let paymentView = "";
+  const employee = WorkflowAccess.currentRole() === "employee";
+  const personalPayments = employee && new URLSearchParams(location.search).get("view") === "payments";
   let activeCollectionFilter = "";
   const excludeCancelled = new URLSearchParams(location.search).get("excludeCancelled") === "1";
   let baseInstitutionScope = false;
@@ -66,11 +68,12 @@
       reset();
     },
     chooseDate(activePeriod, value) {
-      const date = activePeriod === "monthly"
-        ? ValuxTime.parseDate(`${value}-01`)
+      const text = activePeriod === "monthly"
+        ? `${value}-01`
         : activePeriod === "yearly"
-          ? ValuxTime.parseDate(`${value}-01-01`)
-          : ValuxTime.parseDate(value);
+          ? `${value}-01-01`
+          : value;
+      const date = value && ValuxTime.parseDate(text);
       if (date) periodReference = date;
       renderPeriodFilter();
       reset();
@@ -124,6 +127,12 @@
     fields.status.value = initial.get("status") || "";
     dateBasis = initial.get("dateBasis") === "status" && TaskStore.STATUS_DATE_FIELDS[fields.status.value] ? "status" : "assigned";
     fields.assignee.value = initial.get("assignedToMe") === "1" ? MY_ASSIGNMENTS : initial.get("assignee") || "";
+    if (personalPayments) {
+      fields.status.value = "Completed";
+      fields.status.disabled = true;
+      fields.assignee.disabled = true;
+      Array.from(fields.payment.options).find(option => option.value === "Fully Received")?.remove();
+    }
     fields.holdReason.value = initial.get("holdReason") || "";
     baseInstitutionScope = initial.get("institutionScope") === "active"
       || ["payment-earned", "payment-received"].includes(paymentView);
@@ -136,10 +145,11 @@
   }
 
   function setPaymentFilter(filter) {
-    activeCollectionFilter = Object.hasOwn(COLLECTION_FILTERS, filter) ? filter : "";
-    activeInstitutionScope = activeCollectionFilter === FEE_RECORDED ? true : baseInstitutionScope;
     fields.payment.value = filter || "";
     if (fields.payment.selectedIndex < 0) fields.payment.value = "";
+    activeCollectionFilter = Object.hasOwn(COLLECTION_FILTERS, fields.payment.value) ? fields.payment.value : "";
+    activeInstitutionScope = activeCollectionFilter === FEE_RECORDED ? true : baseInstitutionScope;
+    if (personalPayments || employee && fields.payment.value) fields.assignee.value = MY_ASSIGNMENTS;
   }
 
   function renderActivePaymentFilter() {
@@ -234,6 +244,7 @@
       ["period", fields.period.value], ["status", fields.status.value],
       ["assignee", fields.assignee.value === MY_ASSIGNMENTS ? "" : fields.assignee.value],
       ["assignedToMe", fields.assignee.value === MY_ASSIGNMENTS ? "1" : ""], ["holdReason", fields.holdReason.value],
+      ["view", personalPayments ? "payments" : ""],
       ["payment", selectedPaymentFilter()], ["paymentScope", paymentView ? (activeInstitutionScope ? "active" : "all") : ""],
       ["search", fields.search.value], ["limit", limit],
       ["excludeCancelled", excludeCancelled ? "1" : ""],
@@ -269,9 +280,9 @@
       : options.group === "all" ? "" : GROUP_LABELS[options.group];
     const period = options.period ? InstitutionMetrics.periodLabel(options.period, options.periodReference) : "";
     const preparation = options.preparationSource ? fields.preparationSource.selectedOptions[0].textContent : "";
-    const section = paymentView ? "Payments" : "Assignments";
+    const section = paymentView || personalPayments ? "Payments" : "Assignments";
     let status = options.status;
-    if (!status && !paymentView && !report && !institution && !payment && !period && !preparation) {
+    if (!status && !paymentView && !personalPayments && !report && !institution && !payment && !period && !preparation) {
       status = options.search.trim() || options.assignee || options.assignedToMe || options.holdReason ? "Filtered" : "All";
     }
     const basis = options.period && options.dateBasis === "status" ? `${options.status} Date` : "";
@@ -298,13 +309,13 @@
         { key: "outstanding", label: "Outstanding (Rs.)", type: "currency" },
       ],
       rows: tasks.map((task) => {
-        const payment = TaskStore.paymentSummary(task);
+        const payment = WorkflowAccess.can("viewPayment", task) ? TaskStore.paymentSummary(task) : null;
         return {
           taskId: task.id, applicant: task.customerName, report: task.reportLabel, property: task.propertyBrief,
           institution: task.institutionName, branch: task.branch, assignee: task.assignee || "Unassigned",
           assignedDate: task.assignedDate, dueDate: task.dueDate, status: task.status, holdReason: task.holdReason || "",
-          paymentStatus: TaskStore.paymentStatusLabel(payment), fee: payment.basis,
-          received: task.payment.received || 0, outstanding: payment.outstanding,
+          paymentStatus: TaskStore.paymentStatusLabel(payment), fee: payment?.basis ?? null,
+          received: payment ? task.payment.received : null, outstanding: payment?.outstanding ?? null,
         };
       }),
     };
@@ -347,7 +358,9 @@
       { title: "Other on-hold tasks", tasks: tasks.filter(task => task.holdReason !== "Awaiting Review") },
     ] : undefined;
     ValuxUI.paintTaskRows(list, tasks, {
-      variant: "table", groups, empty: "No assignments match the selected search and filters.",
+      variant: "table", groups, empty: personalPayments
+        ? "No assignments need payment follow-up for these filters."
+        : "No assignments match the selected search and filters.",
     });
   }
 
@@ -394,7 +407,7 @@
   function renderInstitutionDrilldown() {
     const institution = selectedInstitution();
     const host = document.getElementById("institution-drilldown");
-    host.hidden = !paymentView && !institution && !summaryMode && !selectedInstitutionType();
+    host.hidden = personalPayments || (!paymentView && !institution && !summaryMode && !selectedInstitutionType());
     if (host.hidden) return;
     const { group, institution: institutionCode, institutionType, period, valuationType } = queryOptions();
     const tasks = paymentView
@@ -409,8 +422,9 @@
     document.getElementById("institution-drilldown-title").textContent = institution ? `${institution.code} · ${institution.name}` : summaryLabel();
     document.getElementById("institution-monogram").textContent = institution ? institution.code.slice(0, 4) : selectedInstitutionType() === "NBFC" ? "NBFC" : "ALL";
     document.getElementById("institution-monogram").style.setProperty("--institution-color", institution?.color || "#087ea4");
+    const canViewFinance = WorkflowAccess.can("viewFinance");
     document.querySelectorAll(".institution-summary-cards article:not(:first-child)").forEach((card) => {
-      card.hidden = !institution && WorkflowAccess.currentRole() !== "father";
+      card.hidden = !canViewFinance;
     });
     const summaryBasis = selectedDateBasis() === "status" ? `${paymentView ? "Assigned during" : periodBasisLabel()} ` : "";
     document.getElementById("institution-drilldown-subtitle").textContent = fields.period.value
@@ -423,6 +437,8 @@
         document.querySelector(".task-list-card").scrollIntoView({ behavior: "smooth", block: "start" });
       });
     }
+    document.getElementById("institution-total").textContent = tasks.length;
+    if (!canViewFinance) return;
     const billable = tasks.filter((task) => task.status !== "Cancelled");
     const activeCodes = paymentView ? new Set(InstitutionMetrics.configured().map(({ code }) => code)) : null;
     let earned = 0, received = 0, outstanding = 0, activeEarned = 0, feeCount = 0;
@@ -439,7 +455,6 @@
     }
     if (paymentView) renderPaymentBars({ earned: activeEarned, received, outstanding, counts });
     const percent = (value) => earned ? `${Math.round((value / earned) * 100)}%` : "0%";
-    document.getElementById("institution-total").textContent = tasks.length;
     document.getElementById("institution-earned").textContent = WorkflowUI.currency(earned);
     document.getElementById("institution-earned-count").textContent = `${feeCount} ${feeCount === 1 ? "report" : "reports"}`;
     document.getElementById("institution-received").textContent = WorkflowUI.currency(received);
@@ -453,19 +468,26 @@
     host.hidden = !directoryMode || Boolean(selectedInstitution());
     if (host.hidden) return;
     const allTasks = TaskStore.all().filter(WorkflowAccess.visible);
+    const canViewFinance = WorkflowAccess.can("viewFinance");
     const entries = InstitutionMetrics.configured().map(institution => {
       const institutionTasks = allTasks.filter(task => task.institutionCode === institution.code);
       return {
         ...institution, total: institutionTasks.length,
         inProgress: institutionTasks.filter(task => task.status === "In Progress").length,
         onHold: institutionTasks.filter(task => task.status === "On Hold").length,
-        outstanding: institutionTasks.reduce((sum, task) => sum + Number(TaskStore.paymentSummary(task).outstanding || 0), 0),
+        outstanding: canViewFinance ? institutionTasks.filter(task => task.status !== "Cancelled")
+          .reduce((sum, task) => sum + Number(TaskStore.paymentSummary(task).outstanding || 0), 0) : null,
       };
     });
     ValuxUI.paintInstitutionDirectory(document.getElementById("institution-directory-list"), entries);
   }
 
   function renderContext() {
+    if (personalPayments) {
+      document.getElementById("task-list-title").textContent = "Payment tracking";
+      document.getElementById("task-list-description").textContent = "Follow up on payments for your completed assignments.";
+      return;
+    }
     const label = GROUP_LABELS[fields.group.value] || GROUP_LABELS.all;
     const institution = selectedInstitution();
     document.getElementById("task-list-title").textContent = institution
@@ -476,14 +498,17 @@
       : `Search and filter ${label.toLowerCase()} assignments.`;
     if (directoryMode && !institution) {
       document.getElementById("task-list-title").textContent = "Institutions";
-      document.getElementById("task-list-description").textContent = "Review workload and payment position across every configured bank and NBFC.";
+      document.getElementById("task-list-description").textContent = employee
+        ? "Review workload across every configured bank and NBFC."
+        : "Review workload and payment position across every configured bank and NBFC.";
     }
   }
 
   // Page render cycle, URL synchronization, and event wiring.
   function updateUrl() {
     const params = new URLSearchParams();
-    if (paymentView) params.set("view", paymentView);
+    if (personalPayments) params.set("view", "payments");
+    else if (paymentView) params.set("view", paymentView);
     else if (directoryMode && !selectedInstitution()) params.set("view", "institutions");
     else if (summaryMode || selectedInstitutionType()) params.set("view", "summary");
     if (fields.group.value !== "all") params.set("group", fields.group.value);
@@ -503,7 +528,7 @@
   }
 
   function needsFullAnalytics() {
-    return Boolean(paymentView) || directoryMode || summaryMode || Boolean(selectedInstitution()) || Boolean(selectedInstitutionType());
+    return !personalPayments && (Boolean(paymentView) || directoryMode || summaryMode || Boolean(selectedInstitution()) || Boolean(selectedInstitutionType()));
   }
 
   async function ensureFullAnalytics() {
@@ -633,11 +658,8 @@
         activeInstitutionScope = selectedPaymentFilter() === FEE_RECORDED || baseInstitutionScope;
       }
       if (key === "payment") {
-        if (WorkflowAccess.currentRole() === "employee" && fields.payment.value === TaskStore.PAYMENT_STATUS_PAIRS.pending) {
-          fields.assignee.value = MY_ASSIGNMENTS;
-        }
         setPaymentFilter(fields.payment.value);
-      } else if (key === "assignee" && WorkflowAccess.currentRole() === "employee" && fields.assignee.value !== MY_ASSIGNMENTS && activeCollectionFilter === TaskStore.PAYMENT_STATUS_PAIRS.pending) {
+      } else if (key === "assignee" && employee && fields.assignee.value !== MY_ASSIGNMENTS && selectedPaymentFilter()) {
         setPaymentFilter("");
       }
       reset();
@@ -672,5 +694,14 @@
   });
   window.addEventListener("sln:tasks-changed", render);
   window.addEventListener("sln:payment-updated", render);
+  if (employee) {
+    const refreshOnReturn = () => {
+      if (document.hidden) return;
+      analyticsLoadPromise = null;
+      render();
+    };
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    window.addEventListener("pageshow", (event) => { if (event.persisted) refreshOnReturn(); });
+  }
   render();
 })();

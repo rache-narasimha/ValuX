@@ -28,10 +28,32 @@
     const sheets = state.components[0].sheets || [];
     return sheets.length > 0 && sheets.every((sheet) => Math.max(Number(sheet.level || 0), ...(sheet.typicalFloorKeys || []).map((key) => floorKeys.includes(key) ? floorKeys.indexOf(key) - 1 : 99)) <= 3);
   }
+  function worksheetNames(state) {
+    if (!state.components.length) return [];
+    const titles = compact(state) ? [] : ["Abstract"];
+    const used = new Set(titles.map((title) => title.toLowerCase()));
+    for (const component of state.components) {
+      const sheets = (component.sheets || []).slice().sort((left, right) => left.level - right.level);
+      for (const sheet of sheets.length ? sheets : [null]) {
+        const title = !modern(state) && sheet?.typicalFloorKeys?.length > 1 ? sheet.label : label(state, component, sheet);
+        const normalized = String(title || "Estimate").replace(/[\\/?*[\]:]/g, " ").replace(/\s+/g, " ").trim();
+        const characters = Array.from(normalized).slice(0, 31);
+        const base = characters.join("").trim() || "Estimate";
+        let unique = base;
+        for (let index = 2; used.has(unique.toLowerCase()); index += 1) {
+          const suffix = " (" + index + ")";
+          unique = Array.from(base).slice(0, 31 - suffix.length).join("") + suffix;
+        }
+        used.add(unique.toLowerCase());
+        titles.push(unique);
+      }
+    }
+    return titles;
+  }
   function groundOnly(state) {
     const sheets = state.components[0]?.sheets || [];
     return state.propertyType === "residential" && state.components.length === 1 && sheets.length === 1 && sheets[0].key === "ground" && !sheets[0].typicalFloorKeys?.length
       && !(state.details.customComponentEstimates || []).some((item) => String(item.description || "").trim() || item.amount != null && item.amount !== "");
   }
-  global.EstimationNaming = {label, abstractLabel, compact, groundOnly};
+  global.EstimationNaming = {label, abstractLabel, compact, groundOnly, worksheetNames};
 })(window);

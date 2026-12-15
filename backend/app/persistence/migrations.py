@@ -89,6 +89,9 @@ def _configure_runtime_role(database) -> None:
             "app.estimation_snapshots, app.estimation_snapshot_items TO {}"
         ).format(role)
     )
+    database.execute(
+        sql.SQL("GRANT USAGE, SELECT ON SEQUENCE app.task_activities_seq_seq TO {}").format(role)
+    )
 
 
 def run_migrations() -> None:

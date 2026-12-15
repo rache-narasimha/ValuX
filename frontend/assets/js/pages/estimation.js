@@ -171,13 +171,6 @@
     return `${count ? `${base} + ${count} upper floor${count === 1 ? "" : "s"}` : base}${typical}`;
   }
 
-  function componentSheets(component) {
-    if (!component.sheets?.length) return [component.name];
-    return component.sheets.slice().sort((left, right) => left.level - right.level).map((sheet) => EstimationNaming.label(state, component, sheet));
-  }
-
-  function allWorksheetNames() { return state.components.flatMap(componentSheets); }
-
   function residentialUsesCompactAbstract() { return EstimationNaming.compact(state); }
 
   function requiresSeparateAbstract() { return state.propertyType !== "residential" || !residentialUsesCompactAbstract(); }
@@ -521,12 +514,13 @@
   }
 
   function reviewPanel() {
-    const sheets = allWorksheetNames();
-    const worksheetOrder = sheets.length && requiresSeparateAbstract() ? ["Abstract", ...sheets] : sheets;
-    return `<div class="panel" data-key="review"><h2>Configuration Review</h2><p class="hint">Review the planned worksheets and report totals before creating a generated Excel report or a configured offline workbook.</p><div class="review-grid"><div class="review-stat"><small>Property</small><strong>${escapeHtml(propertyProfile()?.label || "Not selected")}</strong></div><div class="review-stat"><small>Components</small><strong>${state.components.length}</strong></div><div class="review-stat"><small>Worksheets</small><strong>${worksheetOrder.length}</strong></div><div class="review-stat"><small>Abstract</small><strong>${sheets.length ? (EstimationNaming.groundOnly(state) ? "Not needed for Ground Floor only" : requiresSeparateAbstract() ? "Separate first sheet" : "Compact on last sheet") : "Not determined"}</strong></div></div>${worksheetOrder.length ? `<section class="subgroup"><h3>Planned workbook order</h3><ol class="worksheet-order">${worksheetOrder.map((sheet) => `<li>${escapeHtml(sheet)}${sheet === "Abstract" ? "" : " <span class=\"soft-badge\">detail sheet</span>"}</li>`).join("")}</ol>${!requiresSeparateAbstract() && !EstimationNaming.groundOnly(state) ? `<p class="hint">The compact Abstract will be placed above Place, Date and Signature on the final selected residential sheet.</p>` : ""}</section>${reportOutputPanel()}` : `<div class="empty-state">Select components to see the planned workbook order.</div>`}</div>`;
+    const worksheetOrder = EstimationNaming.worksheetNames(state);
+    return `<div class="panel" data-key="review"><h2>Configuration Review</h2><p class="hint">Review the planned worksheets and report totals before creating a generated Excel report or a configured offline workbook.</p><div class="review-grid"><div class="review-stat"><small>Property</small><strong>${escapeHtml(propertyProfile()?.label || "Not selected")}</strong></div><div class="review-stat"><small>Components</small><strong>${state.components.length}</strong></div><div class="review-stat"><small>Worksheets</small><strong>${worksheetOrder.length}</strong></div><div class="review-stat"><small>Abstract</small><strong>${worksheetOrder.length ? (EstimationNaming.groundOnly(state) ? "Not needed for Ground Floor only" : requiresSeparateAbstract() ? "Separate first sheet" : "Compact on last sheet") : "Not determined"}</strong></div></div>${worksheetOrder.length ? `<section class="subgroup"><h3>Planned workbook order</h3><ol class="worksheet-order">${worksheetOrder.map((sheet, index) => `<li>${escapeHtml(sheet)}${index === 0 && requiresSeparateAbstract() ? "" : " <span class=\"soft-badge\">detail sheet</span>"}</li>`).join("")}</ol>${!requiresSeparateAbstract() && !EstimationNaming.groundOnly(state) ? `<p class="hint">The compact Abstract will be placed above Place, Date and Signature on the final selected residential sheet.</p>` : ""}</section>${reportOutputPanel()}` : `<div class="empty-state">Select components to see the planned workbook order.</div>`}</div>`;
   }
 
   function finalReportRecord() { return state.details.finalReport && typeof state.details.finalReport === "object" ? state.details.finalReport : null; }
+
+  function retainedWorkbookName(fileName) { return String(fileName || "").replace(/\.pdf$/i, ".xlsx"); }
 
   function reportOutputPanel() {
     const finalReport = finalReportRecord();
@@ -534,7 +528,7 @@
     const retained = task && TaskStore.latestArtifact(task);
     const outdated = Boolean(task?.reportFresh === false || retained && !finalReport);
     const ready = Boolean(finalReport && !outdated);
-    const fileName = finalReport?.fileName || retained?.filename || "";
+    const fileName = retained?.filename || retainedWorkbookName(finalReport?.fileName);
     const previewReady = Boolean(ReportData.preview()?.totalsReviewed);
     const monitorReadOnly = Boolean(window.WorkflowAccess?.isReadOnly?.());
     const retainedDownload = !monitorReadOnly && ready && finalReport.url
@@ -1707,9 +1701,10 @@
             const data = await response.json();
             if (data.task) TaskStore.acceptServerTask(data.task);
             else if (ReportData.taskCode) await TaskStore.refresh(ReportData.taskCode);
-            state.details.finalReport = { source: "Generated Excel", fileName: data.filename, generatedAt, url: data.download };
+            const workbookName = TaskStore.latestArtifact(data.task)?.filename || retainedWorkbookName(data.filename);
+            state.details.finalReport = { source: "Generated Excel", fileName: workbookName, generatedAt, url: data.download };
             generatedChangeAcknowledged = false;
-            window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format: "xlsx", download: data.download, filename: data.filename, source: "Generated Excel", registered: data.registered === true, task: data.task || null } }));
+            window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format: "xlsx", download: data.download, filename: workbookName, source: "Generated Excel", registered: data.registered === true, task: data.task || null } }));
             completionResult = data;
             scheduleSave({ reportDirty: false });
             $("status").textContent = "Generated & Completed";
@@ -1730,7 +1725,8 @@
           if (mode === "offline") state.details.offlineWorkbook = { fileName, generatedAt, configurationSignature: configurationSignature() };
           else {
             if (registered && ReportData.taskCode) await TaskStore.refresh(ReportData.taskCode);
-            state.details.finalReport = { source: "Generated Excel", fileName, generatedAt, url: reportUrl };
+            const workbookName = TaskStore.latestArtifact(currentTask())?.filename || retainedWorkbookName(fileName);
+            state.details.finalReport = { source: "Generated Excel", fileName: workbookName, generatedAt, url: reportUrl };
             generatedChangeAcknowledged = false;
             window.dispatchEvent(new CustomEvent("sln:report-generated", { detail: { format, download: reportUrl, filename: fileName, source: "Generated Excel", registered } }));
           }
@@ -1774,8 +1770,7 @@
     if (EstimationProcessing.isBusy()) return;
     const issues = workbookIssues();
     const previewMode = state.details.workMode === "offline" ? "offline" : "completed";
-    const sheets = allWorksheetNames();
-    const worksheets = sheets.length && requiresSeparateAbstract() ? ["Abstract", ...sheets] : sheets;
+    const worksheets = EstimationNaming.worksheetNames(state);
     const previewDescription = previewMode === "offline"
       ? "Previewing the configured blank workbook that will be downloaded for completion in Excel."
       : "Previewing the completed workbook generated from the current online entries.";

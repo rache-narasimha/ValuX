@@ -6,7 +6,45 @@ from datetime import timedelta
 from ..auth import security
 from ..auth.database import connection
 from ..auth.models import now
+from ..business_time import tenant_now
 from . import config, provider
+
+
+def current_reminder_slot(reference=None) -> str:
+    """Return the morning/midday or afternoon reminder slot key in IST."""
+    current = reference or tenant_now()
+    bucket = "midday" if current.hour < 14 else "afternoon"
+    return f"{current.date().isoformat()}:{bucket}"
+
+
+def queue_unacknowledged_reminders(database, *, reminder_slot: str | None = None) -> int:
+    """Queue alerts for unacknowledged tasks assigned/transferred by another user."""
+    from ..workflow.notifications import unacknowledged_assignments
+
+    slot = reminder_slot or current_reminder_slot()
+    candidates = unacknowledged_assignments(database, active_opted_in_only=True)
+    inserted = 0
+    for row in candidates:
+        added = database.execute(
+            """
+            INSERT INTO app.whatsapp_outbox (
+                id, activity_id, task_id, recipient_id, contact_revision, reminder_slot
+            ) VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (activity_id, recipient_id, reminder_slot) DO NOTHING
+            RETURNING id
+            """,
+            (
+                uuid.uuid4(),
+                row["activity_id"],
+                row["task_id"],
+                row["recipient_id"],
+                row["contact_revision"],
+                slot,
+            ),
+        ).fetchone()
+        if added:
+            inserted += 1
+    return inserted
 
 
 def enqueue(database, task_id, activity_id, recipient_id):
@@ -99,7 +137,7 @@ def _deliver(item, row):
         )
 
 
-def dispatch(limit=10):
+def dispatch(limit=50, *, reminder_slot: str | None = None, include_scheduled: bool = True):
     if not config.enabled():
         return 0
     with connection() as database:
@@ -115,6 +153,8 @@ def dispatch(limit=10):
             "UPDATE app.whatsapp_challenges SET phone_key=NULL, phone_encrypted=NULL, code_hash=NULL, consent=FALSE "
             "WHERE code_hash IS NOT NULL AND (expires_at <= NOW() OR session_id IS NULL)"
         )
+        if include_scheduled:
+            queue_unacknowledged_reminders(database, reminder_slot=reminder_slot)
     attempted = 0
     for _ in range(limit):
         claimed = _claim()

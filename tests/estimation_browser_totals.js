@@ -16,6 +16,10 @@ function run(file, transform = (source) => source) {
 run("estimation-schema");
 run("estimation-dimensions");
 run("estimation-naming");
+assert.deepEqual(Array.from(browser.EstimationNaming.worksheetNames({
+  propertyType: "residential",
+  components: [{name: "__output_002"}, {name: "abstract"}, {name: "Porch / Patio"}, {name: "Porch: Patio"}],
+})), ["Abstract", "__output_002", "abstract (2)", "Porch Patio", "Porch Patio (2)"]);
 browser.EstimationOffline = { create: () => ({}) };
 for (const name of ["EstimationSchema", "EstimationDimensions", "EstimationNaming"]) {
   context[name] = browser[name] || context[name];

@@ -85,18 +85,18 @@ def check_web_and_tls(base_url: str) -> CheckResult:
     if not target:
         return CheckResult("Web App & TLS", "WARN", "APP_BASE_URL not configured")
     try:
-        health_code, health_body, health_ms = _http_get(f"{target}/api/health")
+        health_code, health_body, health_ms = _http_get(f"{target}/api/health?db=1")
         health_json = json.loads(health_body.decode("utf-8"))
         auth_code, _auth_body, auth_ms = _http_get(f"{target}/auth")
         if health_code != 200 or not health_json.get("ok") or auth_code != 200:
             return CheckResult(
                 "Web App & TLS",
                 "FAIL",
-                f"Unexpected endpoint status (/api/health={health_code}, /auth={auth_code})",
+                f"Unexpected endpoint status (/api/health?db=1={health_code}, /auth={auth_code})",
             )
         days_left = _tls_days_remaining(target)
         tls_note = f" | TLS valid ({days_left}d left)" if days_left is not None else ""
-        detail = f"/api/health 200 ({health_ms}ms) | /auth 200 ({auth_ms}ms){tls_note}"
+        detail = f"/api/health?db=1 200 ({health_ms}ms) | /auth 200 ({auth_ms}ms){tls_note}"
         if days_left is not None and days_left < 7:
             return CheckResult("Web App & TLS", "FAIL", f"TLS certificate expires in {days_left}d", detail)
         if days_left is not None and days_left < 21:
@@ -283,11 +283,13 @@ def check_daily_digests(database: Any) -> CheckResult:
             ).fetchall()
         emp_counts = {r["status"]: int(r["c"]) for r in emp_rows}
 
-        past_schedule = (now_local.hour > 8) or (now_local.hour == 8 and now_local.minute >= 15)
+        digest_hour = max(0, min(23, int(_env("OPS_DIGEST_CHECK_HOUR", "7") or 7)))
+        digest_minute = max(0, min(59, int(_env("OPS_DIGEST_CHECK_MINUTE", "40") or 40)))
+        past_schedule = (now_local.hour > digest_hour) or (now_local.hour == digest_hour and now_local.minute >= digest_minute)
         if not mgmt:
             if past_schedule:
                 return CheckResult("Morning Digests", "WARN", f"No management digest record for {today_local.isoformat()} yet")
-            return CheckResult("Morning Digests", "OK", f"Pending scheduled 08:00 {TENANT_TIME_ZONE_NAME} run")
+            return CheckResult("Morning Digests", "OK", f"Pending scheduled 07:30 {TENANT_TIME_ZONE_NAME} run")
 
         emp_summary = (
             f"Employees: sent={emp_counts.get('sent', 0)}, empty={emp_counts.get('empty', 0)}, "

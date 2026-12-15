@@ -623,6 +623,25 @@ def assert_residential_renovations(generate):
     assert "PRODUCT" in offline.cell(floor, 10).value
     assert row_containing(offline, "Patio screen")
 
+    component = state["components"][0]
+    state["components"] = [
+        {**component, "name": "__output_002"},
+        {"id": "extension", "kind": component["kind"], "name": "abstract",
+         "formData": {"rows": {"vitrified-flooring": {"directQuantity": 2, "rate": 1000}}}},
+    ]
+    names = ("Abstract", "__output_002", "abstract (2)")
+    assert generator.expected_estimation_sheet_names(state) == names
+    for mode in ("completed", "offline"):
+        colliding = generate(state, mode=mode)
+        workbook = workbook_from(colliding)
+        assert tuple(workbook.sheetnames) == names
+        assert "'__output_002'!" in workbook["Abstract"]["L16"].value
+        assert "'abstract (2)'!" in workbook["Abstract"]["L17"].value
+        workbook.close()
+        if mode == "completed":
+            assert colliding.summary["totalEstimatedCost"] == 13000
+            assert all(sheet in names for sheet, _, _ in colliding.checks)
+
 
 def main():
     generate = load_generator()

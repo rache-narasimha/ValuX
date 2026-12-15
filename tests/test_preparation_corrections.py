@@ -112,6 +112,10 @@ try:
     parent = workflow.update_payment(parent["id"], {"version":version(parent),"estimated":500,"agreed":500,"received":500}, father)
     parent = workflow.close(parent["id"], {"version":version(parent)}, father)
     assert parent["finalInstitutionArtifact"]["artifactType"] == "estimation_pdf"
+    database.execute(
+        "UPDATE app.tasks SET completed_at = NOW() - INTERVAL '3 months', last_completed_at = NOW() - INTERVAL '3 months' WHERE task_code = %s",
+        (parent["id"],),
+    )
     children=[]
     for key,percent in [("progress",50),("completion",100)]:
         child=workflow.create_task(task_payload(key,f"Child {key} {suffix}",parent["id"]),father)
@@ -177,6 +181,10 @@ try:
         payload={"retrospective": True, "preparationSource": "retrospective"}, work_note="Reviewed the replacement report.",
     )
     original = workflow.complete(unknown["id"], {"version":version(unknown)}, father)
+    database.execute(
+        "UPDATE app.tasks SET completed_at = NOW() - INTERVAL '7 months', last_completed_at = NOW() - INTERVAL '7 months' WHERE task_code = %s",
+        (original["id"],),
+    )
     revaluation = workflow.create_task({**task_payload("revaluation", f"File-only revaluation {suffix}"),
                                         "linkedValuationId":original["id"]}, father)
     assert revaluation["revaluationManualEntry"]

@@ -275,7 +275,7 @@ reference and recreate only `app`, with the same local configuration:
 VALUX_RUNTIME_IMAGE='<recorded-image-reference>' \
   docker compose -f compose.yaml -f compose.image.yaml up -d --no-deps --no-build app
 docker compose exec -T app python -c \
-  "import urllib.request; print(urllib.request.urlopen('http://localhost:4173/api/health').read().decode())"
+  "import urllib.request; print(urllib.request.urlopen('http://localhost:4173/api/health?db=1').read().decode())"
 ```
 
 After recovery, persist the restored image reference in the ignored local

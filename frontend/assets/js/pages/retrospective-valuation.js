@@ -224,7 +224,7 @@
           headers: {
             "X-CSRF-Token": await global.BusinessApi.csrf(),
             "X-Task-Code": taskCode,
-            "X-File-Name": selected.name,
+            "X-File-Name": encodeURIComponent(selected.name),
             "X-Work-Note": encodeURIComponent(note.value.trim()),
             "X-Retrospective-Mode": "offline",
             "X-Upload-Type": uploadType.value,

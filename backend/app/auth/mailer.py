@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import smtplib
 import ssl
+import time
 
 from .config import (
     APP_BASE_URL,
@@ -136,6 +137,17 @@ def build_message(
     return message
 
 
+SMTP_RETRY_DELAYS = (2.0, 5.0)
+
+
+def _is_transient_smtp_error(error: Exception) -> bool:
+    if isinstance(error, (smtplib.SMTPAuthenticationError, smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused)):
+        return False
+    if isinstance(error, smtplib.SMTPResponseException):
+        return 400 <= error.smtp_code < 500
+    return isinstance(error, (TimeoutError, smtplib.SMTPServerDisconnected, OSError))
+
+
 def send_email(
     recipient: str,
     subject: str,
@@ -153,12 +165,20 @@ def send_email(
         html_body=html_body,
         attachments=attachments,
     )
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
-        if SMTP_USE_TLS:
-            smtp.starttls(context=ssl.create_default_context())
-        if SMTP_USERNAME:
-            smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
-        smtp.send_message(message)
+    attempts = len(SMTP_RETRY_DELAYS) + 1
+    for attempt in range(attempts):
+        try:
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
+                if SMTP_USE_TLS:
+                    smtp.starttls(context=ssl.create_default_context())
+                if SMTP_USERNAME:
+                    smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
+                smtp.send_message(message)
+            return
+        except Exception as error:
+            if attempt >= len(SMTP_RETRY_DELAYS) or not _is_transient_smtp_error(error):
+                raise
+            time.sleep(SMTP_RETRY_DELAYS[attempt])
 
 
 def send_verification(recipient: str, display_name: str, token: str) -> None:

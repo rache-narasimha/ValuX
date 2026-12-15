@@ -88,6 +88,7 @@
   }
 
   function paymentSummary(task, reference = ValuxTime.todayDate()) {
+    if (task?.payment === null) return null;
     const payment = task?.payment || {};
     const basis = billingBasis(payment);
     const received = numericOrNull(payment.received) || 0;
@@ -103,7 +104,13 @@
   }
 
   function paymentStatusLabel(payment) {
+    if (!payment) return "NA";
     return payment.overdue ? `${payment.status} · Overdue` : payment.status;
+  }
+
+  function needsPaymentFollowUp(task) {
+    const payment = paymentSummary(task);
+    return task.status === "Completed" && Boolean(payment && (payment.basis === null || payment.outstanding > 0));
   }
 
   function normalizePaymentFilter(filter) {
@@ -137,8 +144,10 @@
     copy.completedAt = copy.completedAt || null;
     copy.closedAt = copy.closedAt || null;
     copy.reopenedAt = copy.reopenedAt || null;
-    copy.payment = { estimated: null, agreed: null, received: 0, dueDate: null, status: "Not Set", updatedAt: null, ...(copy.payment || {}) };
-    Object.assign(copy.payment, paymentSummary(copy));
+    if (copy.payment !== null) {
+      copy.payment = { estimated: null, agreed: null, received: 0, dueDate: null, status: "Not Set", updatedAt: null, ...(copy.payment || {}) };
+      Object.assign(copy.payment, paymentSummary(copy));
+    }
     copy.activity = Array.isArray(copy.activity) ? copy.activity : [];
     return copy;
   }
@@ -306,6 +315,7 @@
       if (options.holdReason && task.holdReason !== options.holdReason) return false;
       if (collectionScope && task.status === "Cancelled") return false;
       if (activeTypes && !activeTypes.has(task.institutionCode)) return false;
+      if (payment && !task.payment) return false;
       if (payment === FEE_RECORDED && task.payment.basis === null) return false;
       if (payment === "Overdue" && !task.payment.overdue) return false;
       if (payment && payment !== FEE_RECORDED && payment !== "Overdue" && !paymentStatuses.includes(task.payment.status)) return false;
@@ -315,7 +325,7 @@
       if (options.institutionType && institutionType !== options.institutionType) return false;
       if (options.period && !matchesPeriod(task, options.period, dateField, options.periodReference)) return false;
       if (search) {
-        const haystack = [task.id, task.customerName, task.reportName, task.assignee, task.institutionName, task.institutionCode, task.branch, task.propertyBrief, task.status, task.holdReason, paymentStatusLabel(task.payment)].join(" ").toLowerCase();
+        const haystack = [task.id, task.customerName, task.reportName, task.assignee, task.institutionName, task.institutionCode, task.branch, task.propertyBrief, task.status, task.holdReason, task.payment ? paymentStatusLabel(task.payment) : ""].join(" ").toLowerCase();
         if (!haystack.includes(search)) return false;
       }
       return true;
@@ -368,7 +378,7 @@
     STATUSES, STATUS_DATE_FIELDS, VALUATION_TYPES, PAYMENT_STATUS_PAIRS, FEE_RECORDED, HOLD_REASONS, CANCELLATION_REASONS, EMPLOYEES, REPORTS,
     create, get, query, summary, addNote, assign, putOnHold, resume,
     markReportGenerated, complete, updatePayment, close, reopen, requestReopen, decideApproval, cancel, removeInstitutionArtifact,
-    matchesPeriod, periodBounds, dueDateRange, billingBasis, paymentSummary, paymentStatusLabel, normalizePaymentFilter, all,
+    matchesPeriod, periodBounds, dueDateRange, billingBasis, paymentSummary, paymentStatusLabel, needsPaymentFollowUp, normalizePaymentFilter, all,
     canReopen, reopenDeadline, storageStatus, requiredArtifactLabel, latestArtifact,
     finalArtifact, hasFreshRequiredArtifact, requiresInstitutionOfflineArtifact, estimationCandidates, progressReportsFor,
     loadAll, loadTask, refresh: loadTask, acceptServerTask: cacheRemote, fetchTasks, eligibleEstimations,

@@ -169,8 +169,7 @@
   function showDailyPaymentPrompt(tasks) {
     if (WorkflowAccess.isReadOnly() || window.__VALUX_AUTH_CONTEXT__.paymentPromptDismissedToday) return;
     const employee = currentUser.role === "employee";
-    const dues = tasks.filter((task) => task.status !== "Cancelled"
-      && (!employee || (myAssigneeId && task.assigneeId === myAssigneeId)))
+    const dues = tasks.filter((task) => task.status !== "Cancelled" && WorkflowAccess.can("viewPayment", task))
       .map((task) => ({ task, payment: TaskStore.paymentSummary(task) }))
       .filter(({ payment }) => payment.outstanding > 0);
     if (!dues.length) return;
@@ -289,11 +288,7 @@
       button.classList.toggle("active", active);
       button.setAttribute("aria-pressed", String(active));
     });
-    renderPeriodPicker("dashboard-period-picker", selectedWorkloadPeriod, selectedWorkloadReference, (value) => {
-      selectedWorkloadReference = value;
-      render();
-    });
-
+    renderPeriodPicker();
   }
 
   function weekOptions() {
@@ -308,17 +303,23 @@
     return weeks;
   }
 
-  function renderPeriodPicker(hostId, period, reference, onChange) {
-    const host = document.getElementById(hostId);
-    if (!host) return;
+  function renderPeriodPicker() {
+    const host = document.getElementById("dashboard-period-picker");
+    const period = selectedWorkloadPeriod;
     if (!period) return ValuxUI.paintPeriodPicker(host);
-    const field = { id: `${hostId}-value` };
+    const reference = selectedWorkloadReference;
+    const field = { id: `${host.id}-value` };
     if (period === "daily") {
       Object.assign(field, { label: "Date", inputType: "date", value: isoDate(reference) });
     } else if (period === "weekly") {
+      const weeks = weekOptions();
+      let monday = isoDate(TaskStore.periodBounds("weekly", reference).start);
+      if (!weeks.some(({ value }) => value === monday)) {
+        monday = weeks[0].value;
+        selectedWorkloadReference = ValuxTime.parseDate(monday);
+      }
       Object.assign(field, {
-        label: "Week", className: "dashboard-week-select", options: weekOptions(),
-        value: isoDate(TaskStore.periodBounds("weekly", reference).start),
+        label: "Week", className: "dashboard-week-select", options: weeks, value: monday,
       });
     } else if (period === "monthly") {
       Object.assign(field, { label: "Month", inputType: "month", value: isoDate(reference).slice(0, 7) });
@@ -332,13 +333,16 @@
     }
     field.onChange = (event) => {
       const value = event.target.value;
-      const date = period === "monthly" ? `${value}-01` : period === "yearly" ? `${value}-01-01` : value;
-      onChange(ValuxTime.parseDate(date));
+      const text = period === "monthly" ? `${value}-01` : period === "yearly" ? `${value}-01-01` : value;
+      const date = value && ValuxTime.parseDate(text);
+      if (date) selectedWorkloadReference = date;
+      render();
     };
     ValuxUI.paintPeriodPicker(host, field);
   }
 
   function render() {
+    renderPeriodControls();
     const financeTasks = groupTasks();
     const tasks = myTasks(financeTasks);
     allTasksToggle?.setAttribute("aria-pressed", String(!assignedToMe));
@@ -353,7 +357,8 @@
     const recentStatus = document.getElementById("recent-status-filter").value;
     const recent = tasks.filter((task) => !recentStatus || task.status === recentStatus)
       .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 6);
-    const paymentTasks = (role === "father" ? financeTasks : tasks).filter((task) => task.status === "Completed")
+    const paymentTasks = financeTasks.filter((task) => role === "father" ? task.status === "Completed"
+      : WorkflowAccess.can("viewPayment", task) && TaskStore.needsPaymentFollowUp(task))
       .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)).slice(0, 5);
 
     const subtype = valuationTypes[selectedGroup];
@@ -377,8 +382,8 @@
     setText("metric-hold", summary.onHold);
     setText("metric-completed", summary.completed);
     setText("metric-closed", summary.closed);
-    setText("completed-card-note", useStatusDates && selectedWorkloadPeriod ? "By completion date" : "Payment tracking");
-    setText("closed-card-note", useStatusDates && selectedWorkloadPeriod ? "By closure date" : "Payment settled");
+    setText("completed-card-note", useStatusDates && selectedWorkloadPeriod ? "By completion date" : role === "father" ? "Payment tracking" : "Reports completed");
+    setText("closed-card-note", useStatusDates && selectedWorkloadPeriod ? "By closure date" : role === "father" ? "Payment settled" : "Requests closed");
     setText("hold-review-count", role === "father" && summary.awaitingReview ? `${summary.awaitingReview} awaiting my review` : "Needs follow-up");
     document.getElementById("dashboard-period-summary").textContent = InstitutionMetrics.periodLabel(selectedWorkloadPeriod, selectedWorkloadReference);
     const allPeriodTasks = myTasks(allVisibleTasks()).filter((task) => task.status !== "Cancelled" && TaskStore.matchesPeriod(task, selectedWorkloadPeriod, "assignedDate", selectedWorkloadReference));
@@ -393,9 +398,11 @@
     renderDistribution(statusTasks, countedTasks);
     renderBusiness(tasks, financeTasks, role);
     if (role === "father") renderPreparation(countedTasks);
-    renderPeriodControls();
     document.getElementById("view-all-recent").href = buildQuery(recentStatus ? { status: recentStatus } : {});
-    document.getElementById("view-all-payments").href = buildQuery({ status: "Completed" }, { assignmentScope: role !== "father" });
+    document.getElementById("view-all-payments").href = buildQuery(
+      role === "father" ? { status: "Completed" } : { view: "payments" },
+      { assignmentScope: false },
+    );
   }
 
   // Dashboard interactions and initial rendering.

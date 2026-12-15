@@ -18,6 +18,7 @@
   const reopenModal = element("reopen-modal");
   const reopenRequestModal = element("reopen-request-modal");
   const paymentSetupModal = element("payment-setup-modal");
+  const transferAckModal = element("transfer-ack-modal");
 
   // Initial task lookup and common dialog/error helpers.
   function showMissingTask(title, message) {
@@ -77,8 +78,30 @@
       && ["In Progress", "On Hold"].includes(task.status)
       && report?.route
       && WorkflowAccess.can("openReport", task)
-      && paymentSummary().basis === null
+      && paymentSummary()?.basis === null
     );
+  }
+
+  function requiresTransferAckBeforeReport() {
+    const report = TaskStore.REPORTS[task?.reportKey];
+    const currentUser = WorkflowAccess.currentUser();
+    return Boolean(
+      task
+      && !WorkflowAccess.isReadOnly()
+      && ["In Progress", "On Hold"].includes(task.status)
+      && report?.route
+      && WorkflowAccess.can("openReport", task)
+      && task.requiresTransferAck
+      && currentUser?.databaseId
+      && task.assigneeId === currentUser.databaseId
+    );
+  }
+
+  function openTransferAckModal() {
+    element("transfer-ack-note").value = "";
+    element("transfer-ack-error").hidden = true;
+    openModal(transferAckModal);
+    element("transfer-ack-note").focus();
   }
 
   function refreshPaymentSetupPreview() {
@@ -182,18 +205,36 @@
   }
 
   function configurePayment() {
+    const paymentVisible = WorkflowAccess.can("viewPayment", task);
     const canUpdate = WorkflowAccess.can("updatePayment", task);
     const closed = task.status === "Closed";
-    element("payment-card").classList.toggle("is-disabled", !canUpdate);
+    element("payment-unavailable").hidden = paymentVisible;
+    element("payment-help").hidden = !paymentVisible;
+    element("payment-form").hidden = !paymentVisible;
+    element("payment-card").classList.toggle("is-disabled", paymentVisible && !canUpdate);
     ["estimated-fee", "agreed-fee", "received-fee", "payment-due-date", "save-payment"].forEach((id) => {
       element(id).disabled = !canUpdate;
     });
     const notice = element("payment-readonly-reason");
-    notice.hidden = !closed;
-    notice.textContent = closed ? "Payment is locked because this request is closed. Reopen the task within the allowed window to edit it." : "";
+    notice.hidden = !paymentVisible || !closed;
+    notice.textContent = paymentVisible && closed ? "Payment is locked because this request is closed. Reopen the task within the allowed window to edit it." : "";
+
+    const summary = paymentVisible ? paymentSummary() : null;
+    element("estimated-fee").value = paymentVisible ? task.payment?.estimated ?? "" : "";
+    element("agreed-fee").value = paymentVisible ? task.payment?.agreed ?? "" : "";
+    element("received-fee").value = paymentVisible ? task.payment?.received ?? "" : "";
+    element("payment-due-date").value = paymentVisible ? task.payment?.dueDate || "" : "";
+    element("outstanding-fee").textContent = summary ? summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding) : "";
+    element("payment-status").textContent = summary ? TaskStore.paymentStatusLabel(summary) : "";
+    element("payment-status").className = summary ? `payment-badge ${WorkflowUI.paymentClass(summary.overdue ? "Overdue" : summary.status)}` : "";
+    element("payment-warning").hidden = !summary?.outsideStandard;
+    element("payment-warning").textContent = summary?.outsideStandard ? "This payment due date is beyond the standard seven-day period after completion." : "";
+    if (!summary) {
+      if (!paymentSetupModal.hidden) closeModal(paymentSetupModal);
+      return;
+    }
 
     const closeButton = element("detail-close-request");
-    const summary = paymentSummary();
     const hideClose = closed || WorkflowAccess.isReadOnly();
     closeButton.hidden = hideClose;
     closeButton.disabled = !WorkflowAccess.can("closeTask", task) || summary.status !== "Fully Received" || summary.outstanding !== 0;
@@ -238,7 +279,7 @@
         element("final-report-message").textContent = closed
           ? `Final ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} and retained at closure.`
           : `Completed ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)}.`;
-        verifyFinalReport(artifact);
+        if (artifact.url.startsWith("/downloads/")) verifyFinalReport(artifact);
       }
     } else {
       download.hidden = true;
@@ -418,7 +459,7 @@
     if (task.referenceEstimationId) assignmentDetails.splice(5, 0, ["Reference estimate", task.referenceEstimationId]);
     if (task.loanReferenceId) assignmentDetails.splice(5, 0, ["Existing loan valuation", task.loanReferenceId]);
     if (task.linkedEstimationId && task.ownPreparationSource) {
-      const preparationLabel = { online: "Online", retrospective: "Retrospective" }[task.ownPreparationSource];
+      const preparationLabel = { online: "Online", template: "Offline template", retrospective: "Retrospective" }[task.ownPreparationSource];
       if (preparationLabel) assignmentDetails.splice(6, 0, ["Report preparation", preparationLabel]);
     }
     ValuxUI.paintPairs(element("assignment-details"), assignmentDetails);
@@ -427,16 +468,6 @@
     configureReportLink();
     configureWorkflow();
     element("cancel-task-button").hidden = !WorkflowAccess.can("cancelTask", task);
-    element("estimated-fee").value = task.payment.estimated ?? "";
-    element("agreed-fee").value = task.payment.agreed ?? "";
-    element("received-fee").value = task.payment.received ?? "";
-    element("payment-due-date").value = task.payment.dueDate || "";
-    const summary = paymentSummary();
-    element("outstanding-fee").textContent = summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding);
-    element("payment-status").textContent = TaskStore.paymentStatusLabel(summary);
-    element("payment-status").className = `payment-badge ${WorkflowUI.paymentClass(summary.overdue ? "Overdue" : summary.status)}`;
-    element("payment-warning").hidden = !summary.outsideStandard;
-    element("payment-warning").textContent = summary.outsideStandard ? "This payment due date is beyond the standard seven-day period after completion." : "";
     ValuxUI.paintActivity(element("activity-list"), task.activity);
     element("reopen-title").textContent = `Reopen ${task.status.toLowerCase()} task`;
     element("reopen-artifact-message").textContent = `The task returns to In Progress and requires a newly generated or attached ${TaskStore.requiredArtifactLabel(task)} before completion.`;
@@ -456,16 +487,26 @@
     if (requiresPaymentBeforeReport()) {
       event.preventDefault();
       openPaymentSetupModal();
+      return;
+    }
+    if (requiresTransferAckBeforeReport()) {
+      event.preventDefault();
+      openTransferAckModal();
     }
   });
 
   document.querySelectorAll("[data-close-payment-setup]").forEach((button) => button.addEventListener("click", () => closeModal(paymentSetupModal)));
+  document.querySelectorAll("[data-close-transfer-ack]").forEach((button) => button.addEventListener("click", () => closeModal(transferAckModal)));
   paymentSetupModal.addEventListener("click", (event) => {
     if (event.target === paymentSetupModal) closeModal(paymentSetupModal);
+  });
+  transferAckModal.addEventListener("click", (event) => {
+    if (event.target === transferAckModal) closeModal(transferAckModal);
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (!paymentSetupModal.hidden) closeModal(paymentSetupModal);
+    if (!transferAckModal.hidden) closeModal(transferAckModal);
     if (!reopenRequestModal.hidden) closeModal(reopenRequestModal);
   });
   ["setup-estimated-fee", "setup-agreed-fee", "setup-received-fee", "setup-payment-due-date"].forEach((id) => {
@@ -495,9 +536,36 @@
       await TaskStore.updatePayment(taskId, { estimated, agreed, received, dueDate });
       closeModal(paymentSetupModal);
       render();
+      if (requiresTransferAckBeforeReport()) {
+        openTransferAckModal();
+        return;
+      }
       window.location.assign(element("open-report").href);
     } catch (error) {
       showModalError("payment-setup-error", error);
+    } finally {
+      submitButton.disabled = false;
+    }
+  });
+
+  element("transfer-ack-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submitButton = element("transfer-ack-submit");
+    const note = element("transfer-ack-note").value.trim();
+    if (!note) {
+      showModalError("transfer-ack-error", "Enter a brief work note acknowledging the transfer before opening the report.");
+      element("transfer-ack-note").focus();
+      return;
+    }
+    submitButton.disabled = true;
+    element("transfer-ack-error").hidden = true;
+    try {
+      await TaskStore.addNote(taskId, note);
+      closeModal(transferAckModal);
+      render();
+      window.location.assign(element("open-report").href);
+    } catch (error) {
+      showModalError("transfer-ack-error", error);
     } finally {
       submitButton.disabled = false;
     }
@@ -633,6 +701,29 @@
   });
 
   render();
+  if (WorkflowAccess.currentRole() === "employee") {
+    let refreshingAccess = false;
+    const refreshPaymentAccess = async () => {
+      if (refreshingAccess || document.hidden) return;
+      refreshingAccess = true;
+      try {
+        const { task: latest } = await BusinessApi.get(`/api/tasks/${encodeURIComponent(taskId)}`);
+        if (latest.version < TaskStore.get(taskId).version) return;
+        if (WorkflowAccess.can("viewPayment", latest) !== WorkflowAccess.can("viewPayment", task)) {
+          TaskStore.acceptServerTask(latest);
+          render();
+        }
+      } catch (_error) {
+        // Assignment actions still validate access against the server.
+      } finally {
+        refreshingAccess = false;
+      }
+    };
+    document.addEventListener("visibilitychange", refreshPaymentAccess);
+    window.addEventListener("focus", refreshPaymentAccess);
+    window.addEventListener("pageshow", (event) => { if (event.persisted) refreshPaymentAccess(); });
+    window.setInterval(refreshPaymentAccess, 300000);
+  }
   element("assignment-approval-more").addEventListener("click", () => loadApprovals(true));
   loadApprovals();
 })();

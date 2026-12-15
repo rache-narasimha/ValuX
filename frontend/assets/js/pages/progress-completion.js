@@ -30,7 +30,15 @@
   };
   const sectionLabels = { setup: "Report Setup", preparation: "Preparation Method", assessment: "Work Assessment", bank: "Bank Sanction", photos: "Photos & Generate", offline: "Complete & Upload Report" };
   const state = { linkedEstimationId: task?.linkedEstimationId || "", current: 0, preparationMethod: "online", details: {}, components: [], bank: { releases: [] }, photos: [], map: null };
+  const inputBindings = {
+    "reference-number": ["details", "referenceNumber"], "report-date": ["details", "reportDate"], "visit-date": ["details", "visitDate"],
+    "official-name": ["details", "officialName"], "official-designation": ["details", "officialDesignation"], "report-place": ["details", "place"],
+    "materials-at-site": ["details", "materialsAtSite"], "deviation-remarks": ["details", "deviationRemarks"],
+    "loan-account": ["bank", "accountNumber"], "limit-sanctioned": ["bank", "limitSanctioned"], "balance-as-on": ["bank", "balanceAsOn"],
+    "balance-outstanding": ["bank", "balanceOutstanding"], "margin-percent": ["bank", "marginPercent"], "bank-page-date": ["bank", "date"],
+  };
   let saveTimer = null;
+  let draftSave = Promise.resolve();
   let previousReports = [];
   let previewId = null;
   let generatedChangeAcknowledged = false;
@@ -257,17 +265,10 @@
   }
 
   function syncInputsFromState() {
-    const mapping = {
-      "reference-number": [state.details, "referenceNumber"], "report-date": [state.details, "reportDate"], "visit-date": [state.details, "visitDate"],
-      "official-name": [state.details, "officialName"], "official-designation": [state.details, "officialDesignation"], "report-place": [state.details, "place"],
-      "materials-at-site": [state.details, "materialsAtSite"], "deviation-remarks": [state.details, "deviationRemarks"],
-      "loan-account": [state.bank, "accountNumber"], "limit-sanctioned": [state.bank, "limitSanctioned"], "balance-as-on": [state.bank, "balanceAsOn"],
-      "balance-outstanding": [state.bank, "balanceOutstanding"], "margin-percent": [state.bank, "marginPercent"], "bank-page-date": [state.bank, "date"],
-    };
-    Object.entries(mapping).forEach(([id, [owner, key]]) => {
+    Object.entries(inputBindings).forEach(([id, [group, key]]) => {
       const field = element(id);
-      field.value = owner[key] ?? "";
-      if (owner === state.details) FormTabOrder.mark(field, reportDefaults.has(key));
+      field.value = state[group][key] ?? "";
+      if (group === "details") FormTabOrder.mark(field, reportDefaults.has(key));
     });
     document.querySelectorAll('input[name="no-deviation"]').forEach((input) => { input.checked = input.value === state.details.noDeviation; });
     element("deviation-wrap").hidden = state.details.noDeviation !== "no";
@@ -376,17 +377,23 @@
     if (ReportData.readOnly) return;
     window.clearTimeout(saveTimer);
     saveTimer = null;
-    const saved = await ReportData.save(DRAFT_KEY, task?.reportKey || requestedReportType(), draftState(), "1");
-    Object.assign(state, saved);
-    state.details = saved.details || {};
-    state.bank = { releases: [], ...(saved.bank || {}) };
-    state.photos = Array.isArray(saved.photos) ? saved.photos : [];
-    state.map = saved.map || null;
-    renderPhotos();
-    element("status").textContent = ReportData.localOnly ? "Saved locally" : "Saved";
-    element("status").classList.remove("is-saving");
-    element("status").removeAttribute("aria-label");
-    if (generatedChangeAcknowledged && ReportData.taskCode) await ReportData.refreshTask();
+    draftSave = draftSave.catch(() => {}).then(async () => {
+      const photos = state.photos.slice();
+      const map = state.map;
+      const saved = await ReportData.save(DRAFT_KEY, task?.reportKey || requestedReportType(), draftState(), "1");
+      // Reconcile stored media without replacing edits made during the request.
+      const storedPhotos = new Map(photos.map((photo, index) => [photo, saved.photos?.[index]]));
+      state.photos = state.photos.map(photo => storedPhotos.get(photo) || photo);
+      if (state.map === map) state.map = saved.map || null;
+      renderPhotos();
+      if (saveTimer === null) {
+        element("status").textContent = ReportData.localOnly ? "Saved locally" : "Saved";
+        element("status").classList.remove("is-saving");
+        element("status").removeAttribute("aria-label");
+      }
+      if (generatedChangeAcknowledged && ReportData.taskCode) await ReportData.refreshTask();
+    });
+    await draftSave;
   }
 
   async function restoreDraft() {
@@ -559,17 +566,11 @@
   }
 
   function wire() {
-    const bindings = {
-      "reference-number": [state.details, "referenceNumber"], "report-date": [state.details, "reportDate"], "visit-date": [state.details, "visitDate"],
-      "official-name": [state.details, "officialName"], "official-designation": [state.details, "officialDesignation"], "report-place": [state.details, "place"],
-      "materials-at-site": [state.details, "materialsAtSite"], "deviation-remarks": [state.details, "deviationRemarks"],
-      "loan-account": [state.bank, "accountNumber"], "limit-sanctioned": [state.bank, "limitSanctioned"], "balance-as-on": [state.bank, "balanceAsOn"],
-      "balance-outstanding": [state.bank, "balanceOutstanding"], "margin-percent": [state.bank, "marginPercent"], "bank-page-date": [state.bank, "date"],
-    };
-    Object.entries(bindings).forEach(([id, [owner, key]]) => element(id).addEventListener("input", (event) => {
+    Object.entries(inputBindings).forEach(([id, [group, key]]) => element(id).addEventListener("input", (event) => {
+      const owner = state[group];
       if (!confirmReportInvalidation()) { event.target.value = owner[key] ?? ""; return; }
       owner[key] = event.target.value;
-      if (owner === state.details) reportDefaults.delete(key);
+      if (group === "details") reportDefaults.delete(key);
       if (["materials-at-site", "margin-percent"].includes(id)) { renderComponents(); renderBankCalculations(); }
       reportInputChanged();
     }));

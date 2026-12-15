@@ -48,9 +48,11 @@
           </div>
           <aside class="detail-aside">
             <article class="work-card action-card" id="payment-card">
-              <h2><span class="app-inline-icon" data-app-icon="payment" aria-hidden="true"></span>Payment</h2><p class="card-help">Update payment at any stage. These details are not inserted in the report.</p>
+              <h2><span class="app-inline-icon" data-app-icon="payment" aria-hidden="true"></span>Payment</h2>
+              <strong id="payment-unavailable" class="payment-unavailable" hidden>NA</strong>
+              <p id="payment-help" class="card-help" hidden>Update payment at any stage. These details are not inserted in the report.</p>
               <p id="payment-readonly-reason" class="readonly-notice" hidden></p>
-              <form id="payment-form" class="stack-form">
+              <form id="payment-form" class="stack-form" hidden>
                 <div class="field"><label for="estimated-fee">Estimated fee</label><input id="estimated-fee" inputmode="decimal" /></div>
                 <div class="field"><label for="agreed-fee">Agreed fee</label><input id="agreed-fee" inputmode="decimal" /></div>
                 <div class="field"><label for="received-fee">Amount received</label><input id="received-fee" inputmode="decimal" /></div>
@@ -122,6 +124,16 @@
           <div class="payment-summary"><span>Outstanding</span><strong id="setup-outstanding-fee">N/A</strong><small id="setup-payment-status" class="payment-badge payment-not-set">Not Set</small></div>
           <p id="payment-setup-error" class="form-error" role="alert" hidden></p>
           <div class="dialog-actions"><button class="secondary" type="button" data-close-payment-setup>Cancel</button><button id="payment-setup-submit" class="primary" type="submit">Save payment &amp; open report</button></div>
+        </form>
+      </section>
+    </div>
+    <div class="workflow-modal" id="transfer-ack-modal" hidden>
+      <section class="workflow-dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-ack-title">
+        <div class="dialog-heading"><div><h2 id="transfer-ack-title">Acknowledge transferred task</h2><p id="transfer-ack-help">Record a brief work note acknowledging this transferred assignment before opening the report form.</p></div><button type="button" class="modal-x" data-close-transfer-ack aria-label="Close">×</button></div>
+        <form id="transfer-ack-form" class="stack-form">
+          <div class="field"><label for="transfer-ack-note">Work note</label><textarea id="transfer-ack-note" required placeholder="Acknowledge the transfer or add initial review notes"></textarea></div>
+          <p id="transfer-ack-error" class="form-error" role="alert" hidden></p>
+          <div class="dialog-actions"><button class="secondary" type="button" data-close-transfer-ack>Cancel</button><button id="transfer-ack-submit" class="primary" type="submit">Acknowledge &amp; open report</button></div>
         </form>
       </section>
     </div>

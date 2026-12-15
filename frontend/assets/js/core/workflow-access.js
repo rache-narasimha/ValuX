@@ -32,16 +32,19 @@
     const user = currentUser();
     const readOnly = Boolean(user.readOnly);
     const ownsTask = task && task.assignee === user.name;
+    const canViewPayment = Boolean(task && task.payment !== null && (user.role === "father"
+      || user.role === "employee" && user.databaseId && task.assigneeId === user.databaseId));
     const reportAllowed = !task || user.reportGroups.includes(task.reportGroup);
     if (!reportAllowed) return false;
 
     const rules = {
       viewTask: true,
-      viewFinance: true,
+      viewFinance: user.role === "father",
+      viewPayment: canViewPayment,
       createTask: !readOnly,
       addNote: !readOnly && (!task || task.status !== "Cancelled"),
-      updatePayment: !readOnly && Boolean(task && !["Closed", "Cancelled"].includes(task.status)),
-      closeTask: !readOnly && Boolean(task && task.status === "Completed"),
+      updatePayment: !readOnly && canViewPayment && !["Closed", "Cancelled"].includes(task.status),
+      closeTask: !readOnly && canViewPayment && task.status === "Completed",
       reopenTask: !readOnly && Boolean(task && (user.role === "father" ? window.TaskStore?.canReopen(task, undefined, "father") : ownsTask && window.TaskStore?.canReopen(task, undefined, "employee"))),
       requestReopen: !readOnly && user.role === "employee" && ownsTask && Boolean(task && task.status === "Completed" && window.TaskStore && !window.TaskStore.canReopen(task, undefined, "employee")),
       downloadFinalReport: !readOnly && Boolean(task && task.status === "Closed" && window.TaskStore?.finalArtifact(task)?.url),

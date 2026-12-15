@@ -36,10 +36,12 @@ deferred, a separate explicit user request is required before implementation.
 
 - Both active roles can view all tasks for report types allowed to their account.
 - Both active roles can create assignments.
-- Both active roles can view per-task payment status and update payment
-  information on tasks that are not Closed or Cancelled.
+- Both active roles can view and update permitted payment information.
+  Payment edits are available on permitted assignments that are not Closed or
+  Cancelled.
 - Both active roles can add general work notes except to a Cancelled task.
-- Both active roles can close a Completed task after its payment is fully settled.
+- Both active roles can close an assignment they are allowed to manage once
+  the report is Completed and its payment is fully settled.
 - Both roles see the task-status cards and task-related dashboard information.
 - Active roles can use the practice forms to generate or download sample
   documents without modifying a live assignment.
@@ -57,6 +59,12 @@ deferred, a separate explicit user request is required before implementation.
   be created as an unassigned task under the current implementation.
 - Employees do not see aggregate institution income, received, or outstanding
   business analytics.
+- Employees can view and update payment information only for assignments
+  currently assigned to them. On other assignments, payment sections display
+  a single “NA”. Amounts, due dates, status, and payment-specific history
+  and notifications are restricted to the current assignee and CEO roles.
+  Transfer changes access immediately. Lists, filters, counts, and exports
+  respect the same payment visibility.
 - Employees can cancel their own In Progress or On Hold assignments with a
   reason and required work note. Cancellation takes effect immediately and
   notifies the writable CEO for audit. Employees cannot cancel terminal
@@ -242,8 +250,10 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Overdue is a separate flag for balances outstanding after the payment due
   date in the tenant calendar. An overdue assignment retains its Pending or
   Partially Received status and its badge adds “· Overdue”.
-- Completed tasks remain in payment tracking. Their payment popup exposes
-  payment updates and an optional work note without opening the full task.
+- CEO payment tracking continues to include Completed tasks. The employee
+  Payments view includes only the employee's own Completed tasks with an
+  outstanding balance or an unset fee. The payment popup exposes payment
+  updates and an optional work note without opening the full task.
 - A Save action remains available when payment is still outstanding.
 - Close Request is enabled only when the task is Completed, payment status is
   Fully Received, and outstanding is exactly zero.
@@ -396,8 +406,9 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   route back to the all-institutions view.
 - CEO financial views show earned, received, and outstanding totals for
   all institutions and for an individual selected institution.
-- Employee dashboards contain task and per-task payment information but no
-  aggregate business-income analytics.
+- Employee dashboards contain task information and payment follow-up for the
+  employee's own assignments. Institution pages show workload to employees
+  and reserve institution-wide payment totals for CEO and Monitor accounts.
 - Assignment lists export the complete currently filtered result set to a
   typed Excel workbook. Its filename identifies the assignment or payment
   view and applicable report, institution, period, and status filters.
@@ -1049,10 +1060,14 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
 - Visible pages poll for new actions and decisions and offer a clickable
   in-app alert. The sidebar shows “Needs attention” with a red dot on the
   icon for pending CEO actions, approved work ready to continue, or other
-  unseen employee decisions. The workspace header gives a shortcut to check
-  My Approvals or My Requests while attention is needed, except inside that
-  workspace. It uses the same icon on narrow screens. The red dots in the
-  header shortcut and sidebar pulse unless reduced motion is enabled. Opening
+  unseen employee decisions. The workspace header centers pulsing attention
+  indicators while action is needed: My Approvals or My Requests (except inside
+  that workspace) and a `New assignment` shortcut when an active writable user
+  has unacknowledged tasks assigned or transferred by another user (opening the
+  single task or assigned In Progress list, marking those notified rows with a
+  pulsing red dot, and clearing both once acknowledged). It uses the same icons
+  on narrow screens. The red dots in the header shortcut, task rows, and
+  sidebar pulse unless reduced motion is enabled. Opening
   the list does not clear the indicator.
   Reading a decision does not consume an approval. A completed linked
   Completion prevents continuation.
@@ -1074,12 +1089,13 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   payment changes, Completed and Closed to CEOs
   and the current assignee; newly created Unassigned tasks to all active users.
   Repeated/no-op updates and ordinary work notes do not create notifications.
-- Notification polling runs only on visible pages, approximately every 30 seconds.
+- Notification and approval polling runs only on visible pages, approximately every 5 minutes (plus tab focus/visibility changes and workflow actions).
   These are in-app notifications, without browser push or sound. Management
   receives one scheduled daily morning follow-up email digest (tasks due today
   or overdue, On-Hold tasks > 3 days, and pending/overdue fee payments) sent
   from `no-reply@valuxtech.com` to the configured `WORKFLOW_DIGEST_TO`
-  recipient on working days (Mon–Sat). Active employees also receive an
+  recipient on working days (Mon–Sat, 07:30 IST), followed by the daily Ops
+  Status email (07:45 IST). Active employees also receive an
   automated Mon–Sat morning summary of their assigned open and payment-due
   tasks (skipping fully closed tasks marked Closed with zero payment due, and
   skipping email delivery when the employee has no active or payment-due
@@ -1091,8 +1107,14 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   existing purposes.
 - Verifying a WhatsApp number covers number ownership only without a separate
   alert checkbox during verification; once a number is verified, assignment
-  alerts start enabled. Only new assignments and transfers to another active
-  assignee with alerts enabled queue a WhatsApp alert. Messages contain report
+  alerts start enabled. Self-created or self-assigned tasks never send WhatsApp
+  alerts. For assignments and transfers created by another user, the assigned
+  employee acknowledges a new assignment by setting payment (before opening the
+  report) or acknowledges a transferred task by recording a work note (mandated
+  before opening the report). Twice-daily working-day checks (12:00 and 16:30
+  IST, Mon–Sat) send and repeat WhatsApp reminders for active `In Progress`
+  tasks whose current opted-in assignee has not yet acknowledged the latest
+  assignment or transfer. Messages contain report
   type, institution/branch, assigned and due dates, a masked applicant label and
   a recipient-bound sign-in link. The applicant's full name, task code,
   property, financial information and notes stay in ValuX.

@@ -94,6 +94,9 @@
           const payload = await BusinessApi.get("/api/notifications", { offset: append ? items.length : 0 });
           unread = payload.unread;
           feedback.textContent = "";
+          if (payload.unacknowledgedAssignments) {
+            window.AppShell?.setAssignmentAttention?.(payload.unacknowledgedAssignments);
+          }
           if (badgeOnly) renderBadge();
           else {
             items = append ? [...items, ...payload.items.filter((item) => !items.some((existing) => existing.id === item.id))] : payload.items;
@@ -170,8 +173,12 @@
       await approvalsLoading;
       loadApprovals();
     });
+    const refreshAssignmentAttention = () => load(false, panel.hidden);
+    window.addEventListener("sln:tasks-changed", refreshAssignmentAttention);
+    window.addEventListener("sln:payment-updated", refreshAssignmentAttention);
     document.addEventListener("visibilitychange", refresh);
-    setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    setInterval(refresh, 300000);
     load();
     const query = new URLSearchParams(location.search);
     const viewed = location.pathname === "/tasks/new" ? query.get("approval")

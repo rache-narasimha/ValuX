@@ -249,11 +249,16 @@ try:
     assert database.execute("SELECT 1 FROM app.notifications WHERE task_id = %s AND recipient_user_id = %s AND event_type = 'employee_cancelled'",
                             (uuid.UUID(loan_task["internalId"]), father_id)).fetchone()
 
-    expect_error(lambda: service.close(valuation["id"], {"version": valuation["version"]}, employee), "invalid_transition")
+    expect_error(lambda: service.close(valuation["id"], {"version": valuation["version"]}, father), "invalid_transition")
+    expect_error(lambda: service.close(valuation["id"], {"version": valuation["version"]}, employee), "forbidden")
+    expect_error(
+        lambda: service.update_payment(valuation["id"], {"version": valuation["version"], "estimated": 5000}, employee),
+        "forbidden",
+    )
     valuation = service.update_payment(
         valuation["id"],
         {"version": valuation["version"], "estimated": 5000, "agreed": 4500, "received": 4500, "dueDate": today.isoformat()},
-        employee,
+        father,
     )
     assert valuation["payment"]["status"] == "Fully Received"
     assert valuation["payment"]["outstanding"] == 0 and not valuation["payment"]["overdue"]
@@ -337,8 +342,53 @@ try:
     assert not any(item["id"] == child["id"] for item in scoped_not_set)
     unscoped_not_set = service.list_tasks({"search": child["id"], "payment": "Not Set"}, father)["items"]
     assert any(item["id"] == child["id"] for item in unscoped_not_set)
-    valuation = service.close(valuation["id"], {"version": valuation["version"], "note": "Settled."}, employee)
+    assert service.get_task(valuation["id"], session=employee)["payment"] is None
+    assert service.get_task(valuation["id"], session={**father, "read_only": True})["payment"]["status"] == "Fully Received"
+    assert service.list_tasks({"search": valuation["id"], "payment": "Fully Received"}, employee)["total"] == 0
+    matching_status = service.list_tasks({"search": "Fully Received"}, employee)
+    assert all(item["id"] != valuation["id"] for item in matching_status["items"])
+    valuation = service.close(valuation["id"], {"version": valuation["version"], "note": "Settled."}, father)
     assert valuation["status"] == "Closed"
+    assert service.get_task(valuation["id"], session=employee)["payment"] is None
+
+    # The Payments page includes only the employee's completed assignments requiring follow-up.
+    missing_fee = service.create_task(
+        payload("valuation-general", f"Missing follow-up fee {suffix}", employee["display_name"]), father,
+    )
+    settled_fee = service.create_task(
+        payload("valuation-general", f"Settled follow-up fee {suffix}", employee["display_name"]), father,
+    )
+    settled_fee = service.update_payment(
+        settled_fee["id"], {"version": settled_fee["version"], "estimated": 0, "received": 0}, employee,
+    )
+    assert settled_fee["payment"]["estimated"] == 0 and settled_fee["payment"]["status"] == "Fully Received"
+    database.execute(
+        "UPDATE app.tasks SET status = 'Completed', completed_at = NOW() WHERE task_code = ANY(%s)",
+        ([unpaid["id"], missing_fee["id"], settled_fee["id"], overdue["id"]],),
+    )
+    follow_up = service.list_tasks({"view": "payments", "assignedToMe": "0"}, employee)
+    assert follow_up["total"] == 2
+    assert {item["id"] for item in follow_up["items"]} == {unpaid["id"], missing_fee["id"]}
+    assert service.summary("valuation", session=employee)["paymentFollowUp"] == follow_up["total"]
+    assert "paymentFollowUp" not in service.summary("valuation", session=father)
+
+    # Reassignment immediately grants and revokes payment visibility, including mutation responses.
+    assert service.get_task(partial["id"], session=employee)["payment"] is None
+    transferred = service.assign(
+        partial["id"], {"version": partial["version"], "assignee": employee["login_id"], "note": "Take over."}, employee,
+    )
+    assert transferred["payment"]["outstanding"] == 2000
+    transferred = service.update_payment(
+        partial["id"], {"version": transferred["version"], "estimated": 4000, "received": 1000,
+                        "note": "Private payment note."}, employee,
+    )
+    service.assign(
+        transferred["id"], {"version": transferred["version"], "assignee": father["login_id"], "note": "Return the work."}, father,
+    )
+    transferred = service.get_task(transferred["id"], session=employee)
+    assert transferred["payment"] is None
+    assert all(item["type"] != "payment" and item["text"] != "Private payment note." for item in transferred["activity"])
+    assert service.add_note(transferred["id"], {"version": transferred["version"], "note": "General note."}, employee)["payment"] is None
 
     # Match local calendar boundaries even when they fall on the previous UTC day.
     reference = today.replace(day=1)
@@ -544,6 +594,7 @@ try:
     assert first_lock.details["relatedTaskId"] == estimation["id"]
     eligibility_day = report_locks.after_months(today, 1)
     assert first_lock.details["eligibleOn"] == eligibility_day.isoformat()
+    assert str(first_lock) == f"Eligible from {eligibility_day:%d %b %Y} (1 calendar month after the linked estimate was completed)."
     with patch.object(report_locks, "tenant_today", return_value=eligibility_day):
         source_row = service._task_row(database, estimation["id"])
         assert report_locks.progress_lock(database, source_row, eligibility_day) is None
@@ -562,6 +613,7 @@ try:
     pending_item = service.eligible_estimations("progress", first_progress["assignedDate"], search=estimation["id"],
                                                 include_locked=True, session=employee)["items"][0]
     assert pending_item["eligibilityLock"]["pending"]
+    assert pending_item["eligibilityLock"]["message"] == str(first_lock)
     expect_error(lambda: approvals.create(progress_request, employee), "request_exists")
     estimation = approvals.decide(estimation["id"], {"approvalId": progress_approval, "decision": "rejected",
                                                      "comment": "Need the bank letter.", "version": estimation["version"]}, father)
@@ -610,6 +662,8 @@ try:
     assert next_lock.details["relatedTaskId"] == progress["id"]
     preview_row = service.eligible_estimations("progress", next_progress_input["assignedDate"], search=estimation["id"], include_locked=True)["items"][0]
     assert preview_row["eligibilityLock"]["eligibleOn"] == eligibility_day.isoformat()
+    assert preview_row["eligibilityLock"]["message"] == str(next_lock)
+    assert str(next_lock) == f"Eligible from {eligibility_day:%d %b %Y} (1 calendar month after the previous Progress report was completed)."
     with patch.object(report_locks, "tenant_today", return_value=eligibility_day):
         assert report_locks.progress_lock(database, source_row, eligibility_day) is None
         assert report_locks.progress_lock(database, source_row, eligibility_day - timedelta(days=1))
@@ -699,7 +753,7 @@ try:
             )["items"]
         )
         assert service.eligible_valuations(
-            {"search": suffix, "period": "daily", "periodReference": (today - timedelta(days=10)).isoformat()}
+            {"search": suffix, "period": "daily", "periodReference": (reference - timedelta(days=2)).isoformat()}
         )["total"] == 0
         expect_error(
             lambda: service.eligible_estimations("completion", today.isoformat(), period="quarterly"),

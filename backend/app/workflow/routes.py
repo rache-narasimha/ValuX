@@ -51,7 +51,7 @@ def page_context_script(session: dict, raw_path: str, *, load_valuation_draft: b
     task_queries = dashboard = draft = None
     with connection(autocommit=True) as database:
         with database.pipeline():
-            summary = service.query_summary(database)
+            summary = service.query_summary(database, session=session)
             institutions = reference_service.query_institutions(database, session["role"] == "father")
             employees = service.query_employees(database)
             if task_code:
@@ -61,7 +61,7 @@ def page_context_script(session: dict, raw_path: str, *, load_valuation_draft: b
             if include_draft:
                 draft = report_service.query_draft(database, draft_code, session)
         context = {
-            "summary": service.summary_payload(summary.fetchall()),
+            "summary": service.summary_payload(summary.fetchall(), session=session),
             "institutions": reference_service.institution_payloads(institutions.fetchall()),
             "employees": service.employee_payloads(employees.fetchall()),
             "task": None,
@@ -70,13 +70,13 @@ def page_context_script(session: dict, raw_path: str, *, load_valuation_draft: b
         }
         if task_queries is not None:
             try:
-                context["task"] = service.task_detail_payload(task_queries)
+                context["task"] = service.task_detail_payload(task_queries, session=session)
             except service.WorkflowError as error:
                 if error.status != 404:
                     raise
         if dashboard is not None:
             context["dashboardPage"] = service.task_page_payload(
-                dashboard.fetchall(), context["summary"]["total"], service.DASHBOARD_PAGE_SIZE
+                dashboard.fetchall(), context["summary"]["total"], service.DASHBOARD_PAGE_SIZE, session=session
             )
         if draft is not None:
             try:
@@ -91,7 +91,7 @@ def page_context_script(session: dict, raw_path: str, *, load_valuation_draft: b
     task = context["task"]
     if task and task.get("linkedEstimationId"):
         try:
-            linked_task = service.get_task(task["linkedEstimationId"])
+            linked_task = service.get_task(task["linkedEstimationId"], session=session)
         except service.WorkflowError as error:
             if error.status != 404:
                 raise
@@ -147,10 +147,10 @@ def handle_get(handler, path: str) -> bool:
             handler.send_json({"ok": True, **service.list_tasks(options, session)})
             return True
         if path == "/api/tasks/summary":
-            handler.send_json({"ok": True, "summary": service.summary(options.get("group", "all"))})
+            handler.send_json({"ok": True, "summary": service.summary(options.get("group", "all"), session=session)})
             return True
         if task_match:
-            handler.send_json({"ok": True, "task": service.get_task(unquote(task_match.group(1)))})
+            handler.send_json({"ok": True, "task": service.get_task(unquote(task_match.group(1)), session=session)})
             return True
         if path == "/api/employees":
             handler.send_json({"ok": True, "employees": service.employees()})
@@ -174,7 +174,7 @@ def handle_get(handler, path: str) -> bool:
             handler.send_json({"ok": True, **result})
             return True
         if progress_match:
-            items = service.progress_reports_for(unquote(progress_match.group(1)))
+            items = service.progress_reports_for(unquote(progress_match.group(1)), session=session)
             handler.send_json({"ok": True, "items": items})
             return True
         return False

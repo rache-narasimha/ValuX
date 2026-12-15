@@ -36,7 +36,32 @@ def main():
         sheet["A28"] = "TOTAL ESTIMATED PROJECT COST"
         assert extract(workbook) == current
         workbook.close()
-    print("PASS: current and retained Abstract extraction, including compact custom components")
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Abstract"
+    sheet["A15"] = "Description of Component / Work"
+    sheet["B16"] = "Cost of construction of Ground Floor"
+    sheet["L16"] = 5000
+    sheet["B17"] = "Cost of construction of First Floor"
+    sheet["A18"] = "COMMON EXTERNAL WORKS AND PROJECT CHARGES"
+    sheet["B19"] = "Water Supply and Sanitary Works"
+    sheet["B20"] = "Electrical Works"
+    sheet["L20"] = 0
+    sheet["B21"] = "Boundary Wall and Gates"
+    sheet["L21"] = 1000
+    sheet["B22"] = "Custom work with no amount entered"
+    sheet["L23"] = 6000
+    sheet["A24"] = "(Rupees Six Thousand only)"
+    sheet["L24"] = 6000
+    result = extract(workbook)
+    assert [(item["label"], item["estimatedCost"]) for item in result["components"]] == [
+        ("Ground Floor", 5000), ("First Floor", None), ("Electrical Works", 0),
+        ("Boundary Wall and Gates", 1000), ("Custom work with no amount entered", None),
+    ]
+    assert result["totalEstimatedCost"] == 6000
+    workbook.close()
+    print("PASS: current and retained Abstract extraction, with unused stock rows excluded")
 
 
 if __name__ == "__main__":

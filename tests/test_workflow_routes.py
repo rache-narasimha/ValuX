@@ -103,6 +103,7 @@ try:
         },
     )["task"]
     est = workflow_service.complete(est["id"], {"version": est["version"], "note": "Completed."}, ceo_session)
+    est = workflow_service.update_payment(est["id"], {"version": est["version"], "estimated": 875}, ceo_session)
     snap_id = est["estimationSummary"]["snapshotId"]
 
     # Case 1: Agricultural valuation task WITHOUT saved draft or reference -> load_valuation_draft=True must not raise UnboundLocalError.
@@ -166,6 +167,24 @@ try:
     assert payload_ref["reportDraft"]["draft"]["payload"]["values"]["property.description"] == "Referenced property"
     assert payload_ref["referenceEstimate"]["taskCode"] == est["id"]
     assert payload_ref["referenceEstimate"]["snapshotId"] == snap_id
+
+    employee_session = {
+        "user_id": uuid.uuid4(),
+        "display_name": f"Route Employee {suffix}",
+        "role": "employee",
+        "login_id": f"route-employee-{suffix}",
+    }
+    for page, items in (
+        (f"/tasks/detail?id={est['id']}", lambda ctx: [ctx["task"]]),
+        ("/", lambda ctx: ctx["dashboardPage"]["items"]),
+    ):
+        for session, expected in ((ceo_session, est["payment"]), (employee_session, None)):
+            script = workflow_routes.page_context_script(session, page).decode("utf-8")
+            context = json.loads(script.removeprefix("<script>window.__VALUX_BUSINESS_CONTEXT__=").removesuffix(";</script>"))
+            task = next(task for task in items(context) if task["id"] == est["id"])
+            assert task["payment"] == expected
+            if session["role"] == "employee":
+                assert context["summary"]["paymentFollowUp"] == 0
 
     stored_keys = [
         row["storage_key"]

@@ -103,7 +103,7 @@ services:
       mailpit:
         condition: service_started
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4173/api/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4173/api/health?db=1')"]
       interval: 10s
       timeout: 5s
       retries: 12

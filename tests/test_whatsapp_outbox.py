@@ -62,6 +62,17 @@ def run(database):
     with patch.object(config, "MODE", "mock"), patch.object(service, "connection", transactional_connection), \
             patch.object(outbox, "connection", transactional_connection), patch.object(webhook, "connection", transactional_connection), \
             patch.object(provider, "send_assignment", side_effect=capture) as send:
+        # Self-created/self-assigned task never generates a WhatsApp alert.
+        self_task = service.create_task({
+            "institutionCode": "CANARA", "branch": "Self Branch", "customerName": "Self Applicant " + suffix,
+            "propertyBrief": "Self plot " + suffix, "reportKey": "valuation-general",
+            "assignee": employee["login_id"], "initialNote": "Self assigned",
+            "priority": "Normal", "assignedDate": tenant_today().isoformat(), "dueDate": tenant_today().isoformat(),
+        }, employee)
+        assert outbox.dispatch(reminder_slot="2026-12-15:midday") == 0 and not calls
+        service.cancel(self_task["id"], {"version": self_task["version"], "reason": "Created by Mistake", "note": "Cleanup"}, ceo)
+
+        # CEO assigns task to employee -> not queued immediately; sent on midday sweep and repeated afternoon until acknowledged.
         task = service.create_task({
             "institutionCode": "CANARA", "branch": "Fixture Branch", "customerName": "Synthetic Applicant " + suffix,
             "propertyBrief": "Private fixture address " + suffix, "reportKey": "valuation-general",
@@ -69,16 +80,34 @@ def run(database):
             "priority": "Normal", "assignedDate": tenant_today().isoformat(), "dueDate": tenant_today().isoformat(),
         }, ceo)
         task_id = uuid.UUID(task["internalId"])
-        assert len(queue()) == 1 and queue()[0]["status"] == "queued" and not calls
-        previous = queue()[0]["id"]
+        assert len(queue()) == 0 and not calls and task["requiresTransferAck"] is False
+
+        # Midday check sends once; calling again in the same midday slot does not duplicate.
+        assert outbox.dispatch(reminder_slot="2026-12-15:midday") == 1
+        assert outbox.dispatch(reminder_slot="2026-12-15:midday") == 0
+        # Afternoon check repeats while still unacknowledged.
+        assert outbox.dispatch(reminder_slot="2026-12-15:afternoon") == 1
+        assert len(calls) == 2
+
+        # CEO setting estimated fee on the employee's behalf still leaves the employee unacknowledged until employee acts.
+        task = service.update_payment(task["id"], {"version": task["version"], "estimated": 5000}, ceo)
+        assert outbox.dispatch(reminder_slot="2026-12-16:midday") == 1
+
+        # Once the assigned employee updates payment (acknowledges), alerts stop.
+        task = service.update_payment(task["id"], {"version": task["version"], "agreed": 4500}, employee)
+        assert outbox.dispatch(reminder_slot="2026-12-16:afternoon") == 0
+
+        # Transferring to another employee mandates a post-transfer work note before acknowledgment.
         task = service.assign(task["id"], {"version": task["version"], "assignee": other["login_id"], "note": "Transferred"}, ceo)
-        assert any(item["id"] == previous and item["status"] == "cancelled" for item in queue())
-        current = next(item for item in queue() if item["status"] == "queued")
+        assert task["requiresTransferAck"] is True
+        calls.clear()
         send.side_effect = provider.DeliveryError("retry")
-        assert outbox.dispatch() == 1 and outbox.dispatch() == 0
+        assert outbox.dispatch(reminder_slot="2026-12-17:midday") == 1
+        assert outbox.dispatch(reminder_slot="2026-12-17:midday", include_scheduled=False) == 0
+        current = next(item for item in queue() if item["status"] == "queued")
         database.execute("UPDATE app.whatsapp_outbox SET next_attempt_at=NOW() WHERE id=%s", (current["id"],))
         send.side_effect = capture
-        assert outbox.dispatch() == 1
+        assert outbox.dispatch(reminder_slot="2026-12-17:midday", include_scheduled=False) == 1
         number, body, reference = calls[0]
         assert number == numbers[other["user_id"]] and reference == str(current["id"])
         assert body[-1] == "S•••" and "Fixture Branch" in body[1] and len(body) == 5
@@ -93,7 +122,15 @@ def run(database):
         with patch.object(handler.auth_routes, "require_full_session", return_value=employee):
             assert handler.Handler(request).dispatch().status_code == 404
 
+        # Transfer still repeats at afternoon until new assignee adds an acknowledgement work note.
+        assert outbox.dispatch(reminder_slot="2026-12-17:afternoon") == 1
+        task = service.add_note(task["id"], {"version": task["version"], "note": "Acknowledged transfer."}, other)
+        assert task["requiresTransferAck"] is False
+        assert outbox.dispatch(reminder_slot="2026-12-18:midday") == 0
+
+        # Transfer back to employee leaves a queued pending row that STOP webhook must cancel immediately.
         task = service.assign(task["id"], {"version": task["version"], "assignee": employee["login_id"], "note": "Transferred back"}, ceo)
+        outbox.queue_unacknowledged_reminders(database, reminder_slot="2026-12-18:afternoon")
         pending = next(item for item in queue() if item["status"] == "queued")
 
         event = {"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages", "value": {

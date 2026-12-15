@@ -208,6 +208,8 @@
     try {
       const data = await BusinessApi.get("/api/approvals", selected ? { request: selected } : { group, offset: append ? offset : 0 });
       const snapshot = JSON.stringify(data.items);
+      error.hidden = true;
+      more.hidden = !data.hasMore;
       if (!append && snapshot === lastPage) return;
       if (!append) list.replaceChildren();
       if (append) offset += data.items.length;
@@ -235,8 +237,6 @@
           : (views[group] || ["", "No assignments ready to continue", "Approved assignments will appear here."]).slice(1);
         list.append(emptyState(title, message));
       }
-      error.hidden = true;
-      more.hidden = !data.hasMore;
     } catch (exception) {
       if (!quiet) {
         error.textContent = exception.message;
@@ -272,7 +272,8 @@
     if (!document.hidden && ((!ceo && awaiting) || firstPage)) load({ quiet: true });
   }
   document.addEventListener("visibilitychange", refresh);
-  setInterval(refresh, 30000);
+  window.addEventListener("focus", refresh);
+  setInterval(refresh, 300000);
   more.onclick = () => load({ append: true });
   load();
 })();

@@ -113,10 +113,15 @@ def _abstract_rows(workbook):
         if not header_row or not total_row:
             continue
         components = []
+        in_common_works = False
         for row in range(header_row + 1, total_row):
-            label = _text(rows[row - 1][1])
-            amount = _number(rows[row - 1][11])
-            if not label or label.upper() == "COMMON EXTERNAL WORKS AND PROJECT CHARGES":
+            cells = rows[row - 1]
+            label = _text(cells[1])
+            if any(_text(value).upper() == "COMMON EXTERNAL WORKS AND PROJECT CHARGES" for value in cells[:2]):
+                in_common_works = True
+                continue
+            amount = _number(cells[11])
+            if not label or (in_common_works and amount is None and label in COMMON_EXTERNAL_WORKS):
                 continue
             if label.lower().startswith("cost of construction of "):
                 label = label[len("Cost of construction of "):]
