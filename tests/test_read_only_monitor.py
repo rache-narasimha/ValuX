@@ -1,4 +1,4 @@
-"""Regression suite for read-only CEO (Monitor) accounts, preview-only access, and download blocks."""
+"""Regression suite for read-only CEO (Monitor) accounts: read-only exports/downloads stay allowed while mutations stay blocked."""
 
 from __future__ import annotations
 
@@ -424,16 +424,36 @@ try:
     notif_res = client.post("/api/notifications/read", cookies=mon_cookies, headers=csrf_headers, json={"all": True})
     assert notif_res.status_code == 200
 
-    # All downloads, exports, templates, generates, uploads, and mutating routes blocked (403)
-    blocked_gets = [
-        "/downloads/sample.docx",
+    # Read-only downloads and Excel workbook exports are allowed (zero DB/storage mutations).
+    allowed_gets = [
         "/templates/general-master.docx",
         "/templates/agricultural-master.docx",
         "/templates/kvb-valuation.xlsx",
         f"/api/tasks/{task_code}/artifacts/{docx_art['artifactId']}/download",
         f"/api/tasks/{task_code}/artifacts/{preview_art['artifactId']}/download?download=1",
     ]
-    for path in blocked_gets:
+    for path in allowed_gets:
+        r = client.get(path, cookies=mon_cookies)
+        assert r.status_code == 200, (path, r.status_code, r.text)
+    export_res = client.post(
+        "/api/exports/workbook",
+        cookies=mon_cookies,
+        headers=csrf_headers,
+        json={
+            "title": "ValuX assignments",
+            "fileName": "ValuX_Monitor_Test.xlsx",
+            "sheetName": "Assignments",
+            "columns": [{"key": "taskId", "label": "Task ID"}],
+            "rows": [{"taskId": task_code}],
+        },
+    )
+    assert export_res.status_code == 200 and export_res.content.startswith(b"PK"), (export_res.status_code, export_res.text)
+
+    # Task-linked template downloads that record DB state remain blocked (403).
+    for path in (
+        f"/templates/general-master.docx?task={task_code}",
+        f"/templates/agricultural-master.docx?task={task_code}",
+    ):
         r = client.get(path, cookies=mon_cookies)
         assert r.status_code == 403, (path, r.status_code, r.text)
 
@@ -452,7 +472,6 @@ try:
     assert df_res.status_code == 200
 
     blocked_posts = [
-        ("/api/exports/workbook", {"filename": "test.xlsx", "sheetName": "Test", "columns": [], "rows": []}),
         ("/api/progress/template", {"taskCode": task_code, "requestedReportType": "progress"}),
         ("/api/generate", {"taskCode": task_code, "values": draft_values, "photos": mon_draft["payload"]["photos"], "map": mon_draft["payload"]["map"]}),
         ("/api/agricultural/generate", {"taskCode": task_code, "values": draft_values, "photos": mon_draft["payload"]["photos"], "map": mon_draft["payload"]["map"]}),
@@ -532,7 +551,7 @@ try:
     retained_draft = client.get(f"/api/tasks/{task_code}/draft", cookies=emp_cookies).json()["draft"]
     assert retained_draft["readOnly"] and not retained_draft["payload"]["photos"] and not retained_draft["payload"]["map"]
     assert client.get(retained_url).status_code == 401
-    assert client.get(retained_url + "?download=1", cookies=mon_cookies).status_code == 403
+    assert client.get(retained_url + "?download=1", cookies=mon_cookies).status_code == 200
     for cookies in (emp_cookies, ceo_cookies, mon_cookies):
         issued_preview = client.get(retained_url, cookies=cookies)
         assert issued_preview.status_code == 200, issued_preview.text
@@ -549,7 +568,7 @@ try:
     assert database.execute("SELECT count(*) AS c FROM app.task_artifacts WHERE task_id = %s", (task_uuid,)).fetchone()["c"] == after_artifacts
     assert database.execute("SELECT count(*) AS c FROM app.report_revisions WHERE task_id = %s", (task_uuid,)).fetchone()["c"] == after_revisions
 
-    print("PASS: read-only Monitor account enforces preview-only access and blocks all downloads/mutations")
+    print("PASS: read-only Monitor account allows read-only exports/downloads and blocks all mutations")
 finally:
     for path in created_files:
         path.unlink(missing_ok=True)

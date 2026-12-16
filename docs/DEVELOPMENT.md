@@ -28,8 +28,16 @@ docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_pa
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_auth_flow
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_account
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_notifications
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_read_only_monitor
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_whatsapp_outbox
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_ops_cleanup
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_periodic_and_ops_status
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_workflow_routes
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_report_email_delivery
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_general_generation
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_agricultural_generation
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_estimation_summary
+docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_preparation_corrections
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_estimation_generation
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_progress_generation
 docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_export_generation
@@ -37,6 +45,8 @@ docker compose -f valuation_app/compose.yaml exec -T app python -m tests.test_kv
 node valuation_app/tests/test_task_store.js
 node valuation_app/tests/test_task_store_remote.js
 node valuation_app/tests/test_workflow_access.js
+node valuation_app/tests/test_tenant_time.js
+node valuation_app/tests/test_auth_redirects.js
 node valuation_app/tests/test_frontend_contracts.js
 find valuation_app/frontend/assets/js -type f -name '*.js' -print0 \
   | xargs -0 -n1 node --check
@@ -140,18 +150,16 @@ Test artifacts can be cleared freely. Task-linked files must not be removed
 independently of their PostgreSQL metadata; use the report workflow or a future
 reconciliation/maintenance command.
 
-## Cloud staging names
+## Cloud environment configuration
 
-| Component | Name |
-| --- | --- |
-| Google Cloud project | `valux-staging` |
-| Cloud Run service | `valux-staging` |
-| Cloud Run service account | `valux-staging-run` |
-| Artifact Registry repository and image | `valux/app` in Mumbai (`asia-south1`) |
-| Neon project and database | `ValuX-Staging` / `valux` |
-| Neon database roles | `valux_owner` for migrations, `valux_app` for requests |
-| Cloudflare R2 bucket | `valux-staging` |
-| Cloudflare R2 token | `valux-staging-app` |
+| Component | Staging (`valux-staging`) | Production (`valux-prod`) |
+| --- | --- | --- |
+| Google Cloud project | `valux-staging` | `valux-prod` |
+| Cloud Run region | `asia-southeast1` (Singapore) | `asia-southeast1` (Singapore) |
+| Artifact Registry | `asia-southeast1-docker.pkg.dev/valux-staging/valux/{app,ops}` | `asia-southeast1-docker.pkg.dev/valux-prod/valux/{app,ops}` |
+| Cloud Run services | `valux-staging`, `valux-staging-wa-worker` | `valux-prod`, `valux-prod-wa-worker` |
+| Neon database roles | `valux_owner` for migrations, `valux_app` for requests | `valux_owner` for migrations, `valux_app` for requests |
+| Cloudflare R2 bucket | `valux-staging` / `valux-staging-backups` | `valux-prod` / `valux-prod-backups` |
 
 Neon's branch labeled `production` is the default branch **inside the staging
 project**. Staging secrets live under `valux-staging` in Google Secret Manager.
@@ -337,39 +345,58 @@ operator, use `python -m backend.app.whatsapp.worker --opt-out-user USER_ID`
 under the app's operator context.
 
 Run `python -m backend.app.whatsapp.worker` as a separate Cloud Run service
-from the same image. Require authentication at Cloud Run and grant
-`roles/run.invoker` only to its Scheduler service account. The Scheduler uses
-OIDC and calls `POST /dispatch`. Use a separate worker database login with
-schema usage, the required reads of tasks and assignment contacts, the
-`auth.users` ID and status columns, and read/update access to the WhatsApp
-outbox and challenges. Supply the phone encryption key and Meta sender settings
-under the worker's service account. Keep the worker private and verify that
-unauthenticated requests fail before scheduling it. Run the batch locally
-with `python -m backend.app.whatsapp.worker --once`.
+from the same image (`valux-prod-wa-worker` / `valux-staging-wa-worker`). Require
+authentication at Cloud Run and grant `roles/run.invoker` only to its Scheduler
+service account. In production, Cloud Scheduler triggers `POST /dispatch` twice
+daily (`12:00 IST` and `16:30 IST`, Mon–Sat), evaluating unacknowledged
+assigned/transferred tasks per slot and repeating until acknowledged (skipping
+self-created tasks). Keep staging's WhatsApp and digest schedulers `PAUSED`
+when not actively testing. Keep the worker private and verify that unauthenticated
+requests fail before scheduling it. Run the batch locally with
+`python -m backend.app.whatsapp.worker --once`.
 
 Disable mandatory verification using the WhatsApp-capable revision before
 rolling back to a revision predating enrollment. This allows any activation
 in progress to finish when the user returns. Pause the worker before turning
 off the live provider.
 
-### Scheduled follow-up digest & automated backups
+### Scheduled jobs, health checks & automated backups
 
-Both operational jobs execute directly from the pinned Python application image
+All operational jobs execute directly from the pinned Python application image
 rather than host-only shell scripts so Cloud Run Jobs and local containers run
 identical validated code:
 
-- **Morning follow-up digest** (`python -m backend.app.workflow.digest --once`):
+- **Morning follow-up digest** (`python -m backend.app.workflow.digest --once`,
+  prod schedule `07:30 IST`, Mon–Sat):
   collects active tasks due today or overdue, On-Hold tasks stale `> 3` days,
   and pending/overdue fee payments; emails `WORKFLOW_DIGEST_TO` via `send_email`
-  (`EMAIL_MODE=smtp`), guarded idempotently per business date by
-  `app.workflow_digest_runs`. It also collects per-employee daily summaries of
-  assigned non-closed tasks (`EMPLOYEE_DIGEST_ENABLED=true`, excluding `Closed`
-  tasks with zero balance due and skipping employees with zero qualifying tasks,
-  guarded by `app.employee_digest_runs`; use `EMPLOYEE_DIGEST_TEST_TO` in
-  staging to route all employee test emails to a test inbox). Add `--dry-run`
-  to preview without writing or emailing.
+  (`EMAIL_MODE=smtp` with 3-attempt transient retry), guarded idempotently per
+  business date by `app.workflow_digest_runs`. It also collects per-employee
+  daily summaries (`EMPLOYEE_DIGEST_ENABLED=true`, excluding `Closed` tasks
+  with zero balance due and skipping employees with zero qualifying tasks,
+  guarded by `app.employee_digest_runs`). Monthly/yearly CEO summaries use
+  `--scope monthly-ceo` and `--scope yearly-ceo`. Add `--dry-run` to preview
+  without writing or emailing.
+- **Daily ops status report** (`python -m backend.app.ops.status_report --once`,
+  prod schedule `07:45 IST` daily):
+  verifies `/api/health?db=1`, TLS expiry, DB counts, R2 reachability, latest
+  backup freshness, restore drill status, morning digest delivery (expected
+  by `07:40 IST`), WhatsApp opt-in/outbox health, and 24h Cloud Run errors,
+  then emails a summary to `OPS_STATUS_TO`.
+- **Weekly cleanup** (`python -m backend.app.ops.cleanup --once`, prod & staging
+  schedule Sundays `04:00 IST`):
+  purges expired superseded `preview_pdf` files, expired `auth.sessions`, and
+  consumed/expired `auth.account_tokens`. Passing `--include-staging-tasks` is
+  hard-guarded to `VALUX_ENV_NAME=staging` (`valux-staging-cleanup`).
+- **Health probes & 5xx alerting:**
+  `GET /api/health` is a process-only liveness check (`{"ok": true}`) so 24×7
+  uptime probes do not keep Neon compute active; `GET /api/health?db=1` runs
+  the PostgreSQL `healthcheck()`. Staging monitors only `/auth` at 5-minute
+  intervals. Production alerts on Cloud Run `5xx` responses require `>= 2`
+  errors within `120s` to avoid single-probe false alarms.
 - **Database + R2 backup** (`python -m backend.app.ops.backup --once`, built with
-  the Dockerfile `--target ops` image): runs
+  the Dockerfile `--target ops` image; prod daily `02:00 IST`, staging weekly
+  Sundays `02:00 IST`): runs
   `pg_dump --format=custom`, verifies `pg_restore --list`, uploads the dump and
   `.sha256` sidecar to `BACKUP_R2_BUCKET`, syncs objects from `R2_BUCKET` into
   `media/`, prunes dumps past `BACKUP_RETENTION_DAYS` while preserving the newest 7,

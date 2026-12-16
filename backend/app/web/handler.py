@@ -410,7 +410,6 @@ class Handler:
                 self.send_json(agricultural_schema_payload())
                 return
             if path.startswith("/downloads/"):
-                _require_writable_session(session, "Read-only monitor accounts can preview only and cannot download files.")
                 file_path = OUTPUT_DIR / Path(unquote(path)).name
                 if not practice_report_accessible(file_path.name, session["user_id"]):
                     self.send_error(404)
@@ -435,11 +434,12 @@ class Handler:
                 )
                 return
             if path in {"/templates/general-master.docx", "/templates/agricultural-master.docx"}:
-                _require_writable_session(session, "Read-only monitor accounts cannot download report templates.")
                 kind = "agricultural" if "agricultural" in path else "general"
+                template_task = (parse_qs(urlparse(self.path).query).get("task") or [""])[-1]
+                if template_task:
+                    _require_writable_session(session, "Read-only monitor accounts cannot record task template downloads.")
                 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
                 template_path = OUTPUT_DIR / f"{kind}-offline-template-{time.time_ns()}.docx"
-                template_task = (parse_qs(urlparse(self.path).query).get("task") or [""])[-1]
                 report_key = f"valuation-{kind}"
                 template_context = report_service.require_report_key(template_task, session, report_key) if template_task else {}
                 revaluation = template_context.get("report_group") == "revaluation"
@@ -452,7 +452,6 @@ class Handler:
                 )
                 return
             if path == "/templates/kvb-valuation.xlsx":
-                _require_writable_session(session, "Read-only monitor accounts cannot download report templates.")
                 try:
                     generated = generate_kvb_template()
                 except FileNotFoundError:
@@ -1109,7 +1108,8 @@ class Handler:
             task_code = task_code_from(self, payload)
             if request_path.endswith("/template"):
                 auth_routes.verify_csrf(self)
-                _require_writable_session(session, "Read-only monitor accounts cannot download report templates.")
+                if task_code:
+                    _require_writable_session(session, "Read-only monitor accounts cannot record task template downloads.")
                 report_type = payload.get("requestedReportType")
                 practice = self.headers.get("X-Practice-Mode") == "1"
                 if (not task_code and not practice) or report_type not in {"progress", "completion"}:
@@ -1230,7 +1230,6 @@ class Handler:
     def handle_table_export(self):
         try:
             session = auth_routes.require_full_session(self)
-            _require_writable_session(session, "Read-only monitor accounts cannot export Excel workbooks.")
             size = int(self.headers.get("Content-Length", "0"))
             if size <= 0 or size > 5 * 1024 * 1024:
                 raise ValueError("The export request is empty or too large.")

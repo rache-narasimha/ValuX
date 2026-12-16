@@ -86,8 +86,6 @@ def handle_get(handler, path: str) -> bool:
         session = auth_routes.require_full_session(handler)
         force_download = (parse_qs(urlparse(handler.path).query).get("download") or [""])[-1] == "1"
         if retained_match:
-            if session.get("read_only") and force_download:
-                raise AuthError("Read-only monitor accounts can preview only and cannot download files.", 403, "forbidden")
             _send_retained_preview(handler, unquote(retained_match.group(1)))
             return True
         if draft_match:
@@ -99,8 +97,6 @@ def handle_get(handler, path: str) -> bool:
             handler.send_file(record["path"], cache="private, no-store", data=record.get("data"))
             return True
         record = service.artifact_file(unquote(artifact_match.group(1)), artifact_match.group(2), session)
-        if session.get("read_only") and (force_download or record["artifactType"] != "preview_pdf"):
-            raise AuthError("Read-only monitor accounts can preview only and cannot download files.", 403, "forbidden")
         disposition = "inline" if record["artifactType"] == "preview_pdf" and not force_download else "attachment"
         handler.send_file(
             record["path"],

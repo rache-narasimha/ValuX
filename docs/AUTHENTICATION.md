@@ -48,9 +48,10 @@ docker compose exec app python -m backend.app.auth.cli provision \
 ```
 
 Add `--read-only` (only with `--role father`) to provision a read-only Monitor
-account (`roleLabel: "Monitor"`) with full CEO visibility and inline PDF
-previews, while blocking downloads, exports, task actions, report writes, and
-institution edits.
+account (`roleLabel: "Monitor"`) with full CEO visibility, inline PDF previews,
+Excel workbook exports, and read-only downloads of existing stored/final report
+files, while blocking all mutations, report generation, uploads, draft writes,
+completion emails, task actions, and institution edits.
 
 Omit `--send-invite` (and pass `--generate-password`) to display the one-time
 password for private operator handoff instead; it expires after seven days.

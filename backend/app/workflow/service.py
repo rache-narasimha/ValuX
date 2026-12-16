@@ -825,10 +825,10 @@ def get_task(task_code: str, *, session=None) -> dict[str, Any]:
 DASHBOARD_PAGE_SIZE = 100
 
 
-def query_task_page(database, limit, offset, *, where="", order="", params=()):
+def query_task_page(database, limit, offset, *, where="", order="", params=(), order_params=()):
     return database.execute(
         f"{TASK_SELECT}{where} ORDER BY {order}t.updated_at DESC, t.task_code DESC LIMIT %s OFFSET %s",
-        (*params, limit, offset),
+        (*params, *order_params, limit, offset),
     )
 
 
@@ -968,11 +968,28 @@ def list_tasks(options: dict[str, Any], session: dict[str, Any] | None = None) -
         conditions.append(f"({PAYMENT_STATUS_SQL}) = %s")
         params.append(payment_filter)
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
-    order = "CASE WHEN t.status = 'On Hold' AND t.hold_reason = 'Awaiting Review' THEN 0 ELSE 1 END, " if options.get("status") == "On Hold" else ""
+    order_parts: list[str] = []
+    order_params: list[Any] = []
+    if session and not session.get("read_only"):
+        order_parts.append(
+            "CASE WHEN (COALESCE(transfer_state.needs_assignee_ack, FALSE) AND t.assignee_user_id = %s) THEN 0 ELSE 1 END"
+        )
+        order_params.append(session["user_id"])
+    if options.get("status") == "On Hold":
+        order_parts.append("CASE WHEN t.status = 'On Hold' AND t.hold_reason = 'Awaiting Review' THEN 0 ELSE 1 END")
+    order = f"{', '.join(order_parts)}, " if order_parts else ""
     with connection(autocommit=True) as database:
         with database.pipeline():
             count_result = database.execute(f"SELECT COUNT(*) AS count FROM app.tasks t LEFT JOIN app.tasks linked ON linked.id = t.linked_estimation_task_id LEFT JOIN app.task_payments p ON p.task_id = t.id{where}", tuple(params))
-            items_result = query_task_page(database, limit, offset, where=where, order=order, params=params)
+            items_result = query_task_page(
+                database,
+                limit,
+                offset,
+                where=where,
+                order=order,
+                params=params,
+                order_params=tuple(order_params),
+            )
         total, rows = count_result.fetchone()["count"], items_result.fetchall()
     return task_page_payload(rows, total, limit, offset, session=session)
 

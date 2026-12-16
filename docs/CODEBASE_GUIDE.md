@@ -45,7 +45,8 @@ Before changing a feature:
 | Change estimation XLSX assembly | `backend/app/estimation/generator.py` | `resources/estimation/`, `frontend/assets/js/pages/estimation-schema.js` |
 | Change progress/completion DOCX assembly | `backend/app/progress/generator.py` | `frontend/assets/js/pages/progress-completion.js` |
 | Change photo/map behavior | `backend/app/valuation/media.py` | general or agricultural controller |
-| Change task lifecycle or payment rules | `backend/app/workflow/service.py` | `workflow/routes.py`, `core/task-store.js` adapter |
+| Change task lifecycle or payment rules | `backend/app/workflow/service.py` | `workflow/routes.py`, `workflow/approvals.py`, `workflow/payment_activity.py`, `core/task-store.js` adapter |
+| Change approval requests / My Approvals / My Requests | `backend/app/workflow/approvals.py` | `frontend/pages/requests.html`, `pages/requests.js` |
 | Change father/employee task policy | `backend/app/workflow/service.py` | `core/workflow-access.js`, authenticated role from `backend/app/auth/` |
 | Change institution persistence | `backend/app/reference/service.py` | `core/institutions.js`, `pages/institution-settings.js` |
 | Change workflow API transport | `backend/app/workflow/routes.py` | `core/business-api.js`, `core/task-store.js` |
@@ -58,6 +59,7 @@ Before changing a feature:
 | Change My Account or its photo/password controls | `backend/app/auth/account.py` | `auth/routes.py`, `pages/account.js`, `workflow/account.css` |
 | Change durable task notifications | `backend/app/workflow/notifications.py` | `workflow/service.py`, `workflow/routes.py`, `components/account-chrome.js` |
 | Change WhatsApp enrollment or alerts | `backend/app/whatsapp/` | `auth/routes.py`, `workflow/notifications.py`, `pages/account-whatsapp.js` |
+| Change backups, ops status, or cleanup CLI | `backend/app/ops/` | `ops/backup.py`, `ops/status_report.py`, `ops/cleanup.py` |
 | Change report-form visual primitives | `frontend/assets/css/styles.css` | matching page HTML |
 | Change dashboard/task visual styling | `frontend/assets/css/workflow.css` | matching workflow page |
 
@@ -71,8 +73,8 @@ Browser page
 
 FastAPI / Uvicorn
   ├─ auth/                     users, sessions, MFA, email, migration and CLI
-  ├─ workflow/                 authoritative assignments, transitions, payments and digest
-  ├─ ops/                      PostgreSQL + R2 off-region backup and verification CLI
+  ├─ workflow/                 authoritative assignments, approvals, payments, notifications and digests
+  ├─ ops/                      PostgreSQL + R2 backup, restore drill, daily ops status and cleanup CLI
   ├─ reference/                durable institution directory
   ├─ reports/                  task drafts, artifacts, snapshots and local files
   ├─ persistence/              app-schema migrations and grants
@@ -176,15 +178,23 @@ than by HTTP endpoint:
   filtering, task template-download records and linked-estimation correction cascades.
   Dependant source tags join the current parent method; immutable cost snapshots
   advance only through the explicit reopen/finalize/review correction workflow.
-  `workflow/routes.py` is its authenticated HTTP adapter, and `workflow/digest.py`
-  runs the idempotent daily management follow-up email digest (`08:00 AM IST`, Mon–Sat).
-- `ops/backup.py`: automated `pg_dump -Fc` PostgreSQL backup with SHA-256 checksum
-  verification, R2 off-region media sync, retention pruning, and `--verify-latest`
-  integrity checks. Its `--restore` command restores into an empty drill database and checks
-  encrypted credentials and backup media hashes. The backup job sends alert emails to `OPS_ALERT_TO` / `WORKFLOW_DIGEST_TO` on failure.
-- `whatsapp/`: verified contacts, consent, bounded number verification, assignment
-  outbox, provider API and signed callbacks. A private scheduled worker sends
-  queued messages separately from the task transaction.
+  `workflow/routes.py` is its authenticated HTTP adapter, `workflow/approvals.py`
+  governs timed exception and reopen approvals, `workflow/payment_activity.py`
+  tracks the daily pending-dues prompt dismissal date, and `workflow/digest.py`
+  runs the idempotent daily follow-up email digest (`07:30 IST`, Mon–Sat) plus
+  monthly/yearly CEO summaries.
+- `ops/`: automated operations running from the pinned Python images:
+  `ops/backup.py` (`--once`, `--verify-latest`, `--restore`, `--sunday-restore-drill`),
+  `ops/status_report.py` daily health/ops report email (`07:45 IST`), and
+  `ops/cleanup.py` expired preview/session/token cleanup (plus `--include-staging-tasks`
+  hard-guarded to `VALUX_ENV_NAME=staging`).
+- `auth/routes.py`: exposes `GET /api/health` (process-only liveness check so
+  continuous uptime monitoring does not wake Neon compute) and
+  `GET /api/health?db=1` (explicit DB readiness check).
+- `whatsapp/`: verified contacts, consent, bounded number verification,
+  acknowledgment-gated outbox, provider API and signed callbacks. A private
+  scheduled worker evaluates unacknowledged assigned/transferred tasks twice
+  daily (`12:00 IST` and `16:30 IST`, Mon–Sat) and repeats until acknowledged.
 - `reference/service.py`: durable bank/NBFC directory and CEO-only mutations.
 - `reports/service.py`: durable task-linked drafts, task-scoped image files,
   report revisions, generated/uploaded artifacts and immutable estimation

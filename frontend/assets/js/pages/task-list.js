@@ -678,12 +678,11 @@
     reset();
   });
   loadMore.addEventListener("click", () => { visible += PAGE_SIZE; render(); });
-  const readOnly = WorkflowAccess.isReadOnly();
   const taskExport = document.getElementById("export-tasks");
-  taskExport.hidden = readOnly;
+  taskExport.hidden = false;
   taskExport.addEventListener("click", (event) => exportTasks(event.currentTarget));
   const institutionExport = document.getElementById("export-institutions");
-  institutionExport.hidden = WorkflowAccess.currentRole() !== "father" || readOnly;
+  institutionExport.hidden = WorkflowAccess.currentRole() !== "father";
   institutionExport.addEventListener("click", async (event) => {
     try {
       await ensureFullAnalytics();

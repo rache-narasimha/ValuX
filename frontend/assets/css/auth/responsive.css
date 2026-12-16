@@ -18,6 +18,8 @@
   .valux-mobile-brand > strong { font-size: 1rem; letter-spacing: -0.04em; }
   .valux-mobile-brand > strong span { color: var(--auth-accent); }
   .auth-access { grid-template-columns: 1fr auto; grid-template-rows: auto 1fr auto; gap: 0 16px; }
+  .auth-access:has(.auth-card-brand) .valux-mobile-brand { display: none; }
+  .auth-access:has(.auth-card-brand) .auth-access-tools { grid-column: 2; }
   .auth-card { grid-column: 1 / -1; grid-row: 2; }
   .auth-footnote { grid-column: 1 / -1; grid-row: 3; }
 }
@@ -28,17 +30,20 @@
   .valux-mobile-brand .valux-lettermark img { width: 34px; }
   .auth-card { padding: 22px 18px; border-radius: 13px; }
   .auth-card-head h2 { font-size: 1.6rem; }
+  .auth-card-head-brand h2 { font-size: 1.26rem; }
+  .auth-bg-motifs { opacity: 0.45; }
+  .auth-motif { width: 58px; height: 58px; padding: 0; }
   .mfa-setup { grid-template-columns: 1fr; text-align: center; }
   .mfa-setup img { margin: auto; }
   .recovery-grid { grid-template-columns: 1fr; }
 }
 
-@media (max-height: 720px) and (min-width: 841px) {
+@media (max-height: 760px) and (min-width: 841px) {
   .auth-story,
-  .auth-access { padding-top: 28px; padding-bottom: 22px; }
-  .auth-story-inner { min-height: calc(100vh - 50px); }
-  .auth-promise h1 { font-size: 2.5rem; }
-  .auth-story-body { padding: 14px 0; }
-  .auth-dashboard-collage { min-height: 330px; }
-  .auth-card { padding: 24px 28px; }
+  .auth-access { padding-top: 22px; padding-bottom: 18px; }
+  .auth-story-inner { min-height: calc(100vh - 40px); }
+  .auth-story-body { gap: 14px; padding: 12px 0; }
+  .auth-dashboard-collage { min-height: 270px; }
+  .auth-promise h1 { font-size: 1.85rem; }
+  .auth-card { padding: 22px 26px; }
 }

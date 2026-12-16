@@ -330,7 +330,11 @@
       }
       return true;
     });
-    tasks.sort((left, right) => new Date(right.updatedAt) - new Date(left.updatedAt));
+    tasks.sort((left, right) => {
+      const ackDiff = Number(Boolean(right.requiresAssigneeAck)) - Number(Boolean(left.requiresAssigneeAck));
+      if (ackDiff) return ackDiff;
+      return new Date(right.updatedAt) - new Date(left.updatedAt);
+    });
     return { total: tasks.length, items: tasks.slice(offset, offset + limit), hasMore: offset + limit < tasks.length };
   }
 

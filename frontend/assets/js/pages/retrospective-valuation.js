@@ -175,11 +175,10 @@
       upload.dataset.practiceSubmitted = String(practice && ready);
       panel.querySelector("[data-offline-filename]").textContent = artifact?.filename || "Completed report";
       panel.querySelector("[data-offline-filename]").title = artifact?.filename || "Completed report";
-      const monitorReadOnly = Boolean(global.WorkflowAccess?.isReadOnly?.());
       remove.hidden = !ready || global.ReportData.readOnly;
       upload.hidden = Boolean(global.ReportData.readOnly);
-      download.hidden = !artifact?.url || monitorReadOnly;
-      if (artifact?.url && !monitorReadOnly) {
+      download.hidden = !artifact?.url;
+      if (artifact?.url) {
         download.href = artifact.url;
         download.download = artifact.filename || "completed-valuation-report";
       } else {

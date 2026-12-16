@@ -109,12 +109,18 @@ assert.equal(monitor.can("requestReopen", completed), false);
 assert.equal(monitor.can("downloadFinalReport", closed), false);
 
 const reopenStore = {
-  finalArtifact: () => null,
+  finalArtifact: (task) => (task.status === "Closed" ? { url: "/api/tasks/T-1/artifacts/A-1/download" } : null),
   canReopen(task, _ref, role) {
     if (role === "employee") return task.status === "Completed" && !task.expiredForEmployee;
     return task.status === "Completed" || (task.status === "Closed" && !task.expiredForCeo);
   },
 };
+const monWithStore = accessFor({
+  role: "father", readOnly: true, name: "Rache Narasimha", userId: "rachenarasimha",
+  initials: "RN", roleLabel: "Monitor", email: "monitor@valux.test",
+}, reopenStore);
+assert.equal(monWithStore.can("downloadFinalReport", closed), true);
+assert.equal(monWithStore.can("closeTask", completed), false);
 const empWithStore = accessFor({
   role: "employee", name: "Lavakumar", userId: "lavk0401",
   initials: "L", roleLabel: "Employee", email: "employee@valux.test",

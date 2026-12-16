@@ -9,25 +9,35 @@ valuation_app/
 │   ├── server.py              # Minimal executable entry point
 │   └── app/
 │       ├── auth/              # Identity, sessions, MFA, policy, email and migrations
+│       ├── estimation/        # Estimation workbook generation, presentation and summary
+│       ├── exports/           # Typed filter-aware Excel workbook generator
+│       ├── ops/               # Backups, R2 sync, daily ops status, restore drill and cleanup
 │       ├── persistence/       # Durable app-schema migrations and runtime grants
-│       ├── ops/               # Automated PostgreSQL and R2 off-region backups
+│       ├── progress/          # Linked Progress/Completion DOCX generation
 │       ├── reference/         # Bank/NBFC directory
-│       ├── reports/           # Task drafts, artifacts, snapshots and local files
-│       ├── workflow/          # Authoritative task lifecycle, payments, and morning digest
+│       ├── reports/           # Task drafts, artifacts, snapshots and object/local files
 │       ├── valuation/         # Form schemas, calculation, DOCX and media generation
-│       └── web/               # HTTP request handling and static delivery
+│       ├── web/               # FastAPI/HTTP request handling, CSP/HSTS and static delivery
+│       ├── whatsapp/          # Contacts, challenges, outbox, webhook and dispatch worker
+│       └── workflow/          # Authoritative task lifecycle, approvals, payments, and digests
 ├── frontend/
+│   ├── ui/                    # Vite + Vue UI components built into assets/built/
 │   ├── pages/
 │   │   ├── index.html
 │   │   ├── auth.html
 │   │   ├── tasks.html
 │   │   ├── new-task.html
 │   │   ├── task.html
+│   │   ├── requests.html
 │   │   ├── institutions.html
+│   │   ├── account.html
 │   │   ├── practice.html
 │   │   ├── general.html
-│   │   └── agricultural.html
+│   │   ├── agricultural.html
+│   │   ├── estimation.html
+│   │   └── progress-completion.html
 │   └── assets/
+│       ├── built/             # Generated Vite bundle (assignment-filters.js)
 │       ├── css/
 │       │   ├── styles.css     # Ordered report-form imports
 │       │   ├── auth.css       # Ordered authentication imports
@@ -40,6 +50,10 @@ valuation_app/
 │           ├── components/    # Reusable UI/workflow components
 │           └── pages/         # One controller per HTML page
 ├── resources/
+│   ├── estimation/
+│   │   ├── estimation_detail_masters.xlsx
+│   │   ├── estimation_compact_abstract_master.xlsx
+│   │   └── estimation_manifest.json
 │   ├── general/
 │   │   ├── master_template.docx
 │   │   ├── form_schema.json
@@ -103,7 +117,9 @@ database owner.
   renamed or deactivated.
 - `assets/js/core/workflow-access.js` adapts the authenticated server identity and
   centralizes task permissions so role rules are not hard-coded into pages.
-- `assets/js/components/workflow-ui.js` renders shared work-task rows and display values.
+- `frontend/ui/` builds `assets/built/assignment-filters.js`, exporting `ValuxUI`
+  and `WorkflowUI` for dashboard overview charts, assignment filters/rows,
+  institution overview, task-detail sections, and shared form/preview views.
 - `assets/js/components/institution-metrics.js` owns configured-institution, period,
   workload, report-mix and financial aggregations used by dashboards and task
   lists. Institutions with no matching records remain present with zero values.
@@ -131,17 +147,19 @@ database owner.
 
 ### Browser script loading order
 
-The frontend intentionally uses browser globals rather than a bundler. Script
-order in each page is therefore part of the runtime contract:
+While `frontend/ui/` uses Vite to compile the Vue UI bundle (`assets/built/assignment-filters.js`),
+the rest of `frontend/assets/js/` intentionally uses browser globals rather than ES imports across pages.
+Script order in each page is therefore part of the runtime contract:
 
 1. `appearance.js` runs in the document head so the saved theme is applied
    before the page is displayed.
-2. `app-shell.js` builds the shared header and navigation shell.
+2. `app-shell.js` and `assets/built/assignment-filters.js` (`ValuxUI` / `WorkflowUI`)
+   mount shared shell, formatting, and Vue view primitives before dependent controllers.
 3. Repository and access modules (`institutions.js`, `workflow-access.js`, and
    `task-store.js`) publish the data and permission APIs used by page code.
    Task-linked report pages additionally load `report-data.js` before their page
    controller.
-4. Shared presentation modules such as `workflow-ui.js`,
+4. Shared presentation modules such as `account-chrome.js`,
    `institution-metrics.js`, `payment-dialog.js`, and `employee-picker.js`
    load before the page controller that consumes them.
 5. Valuation pages load `shared.js` before their report-specific controller;
@@ -217,11 +235,16 @@ Register revision + required artifact; create estimation snapshot when applicabl
 ## Workflow invariants
 
 - Assigning or transferring a task moves it to **In Progress** and requires a
-  work note.
+  work note; newly transferred tasks also require the assignee to record a
+  post-transfer work note before opening the report.
 - **Closed** tasks retain their payment values as read-only data.
-- The CEO may reopen a Completed or Closed task for seven calendar days. A
-  reopened task requires a newly generated DOCX before it can be completed
-  again.
+- Employees can directly reopen their own **Completed** tasks for 3 working days
+  (Mon–Sat), or submit a late reopen request via **My Requests**. The CEO may
+  reopen any **Completed** task regardless of age and any **Closed** task for
+  15 calendar days. Any reopened task requires a freshly generated or uploaded
+  replacement report before it can be completed again.
+- `GET /api/health` performs a process-only liveness check without waking
+  PostgreSQL; `GET /api/health?db=1` runs the PostgreSQL readiness check.
 - Every task-linked generated/uploaded report receives an authenticated artifact
   URL. Closing pins the latest required artifact as the task's immutable final
   report. Reopening preserves that final artifact but clears the latest pointer,

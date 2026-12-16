@@ -23,6 +23,7 @@ EXPECTED_APP_TABLES = {
     "whatsapp_challenges",
     "whatsapp_contacts",
     "whatsapp_outbox",
+    "workflow_approvals",
     "workflow_digest_runs",
 }
 

@@ -31,9 +31,25 @@
     return "/";
   }
 
+  function timeGreeting(now = new Date()) {
+    const hour = now.getHours();
+    if (hour >= 5 && hour < 12) return "Hello, Good morning.";
+    if (hour >= 12 && hour < 17) return "Hello, Good afternoon.";
+    return "Hello, Good evening.";
+  }
+
   function head(title, description, mark = "VX") {
-    const markClass = mark === "VX" ? "step-mark valux-auth-mark" : "step-mark";
-    return `<div class="auth-card-head"><span class="${markClass}">${escape(mark)}</span><h2>${escape(title)}</h2><p>${escape(description)}</p></div>`;
+    if (mark === "VX") {
+      return `<div class="auth-card-head auth-card-head-brand">
+        <div class="auth-card-brand" aria-hidden="true">
+          <span class="valux-lettermark"><img src="/assets/images/valux-monogram.png" alt="" /></span>
+          <strong>Valu<span>X</span></strong>
+        </div>
+        <h2>${escape(title)}</h2>
+        <p>${escape(description)}</p>
+      </div>`;
+    }
+    return `<div class="auth-card-head"><span class="step-mark">${escape(mark)}</span><h2>${escape(title)}</h2><p>${escape(description)}</p></div>`;
   }
 
   function message(text, kind = "") {
@@ -76,7 +92,7 @@
   function loginView(note = "") {
     const label = context?.mobileSignInEnabled ? "Email, User ID or verified mobile number" : "Email or User ID";
     const placeholder = context?.mobileSignInEnabled ? "Include the country code for mobile numbers" : "Enter your email or User ID";
-    render(`${head("Welcome to ValuX", "Sign in to access your role-based dashboard tools.", "VX")}
+    render(`${head(timeGreeting(), "Sign in to access your role-based dashboard tools.", "VX")}
       ${message(note, note ? "success" : "")}
       <form class="auth-form" id="login-form">
         <span data-form-message></span>
@@ -84,7 +100,6 @@
         <div class="auth-field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required placeholder="Enter your password" /></div>
         <div class="auth-form-row"><button class="auth-link" id="forgot-link" type="button">Forgot password?</button></div>
         <button class="auth-primary" type="submit">Sign in securely</button>
-        <p class="auth-note">Use only the ValuX account issued by your administrator. Enter your ValuX password, never a bank or email-account password. Contact the account operator if your activation password has expired.</p>
       </form>`);
     document.getElementById("forgot-link").addEventListener("click", forgotView);
     document.getElementById("login-form").addEventListener("submit", (event) => {
@@ -399,5 +414,88 @@
     }
   }
 
+  function initStoryCarousel() {
+    const root = document.querySelector?.("[data-story-carousel]");
+    const track = root?.querySelector("[data-story-track]");
+    const eyebrow = root?.querySelector("[data-story-eyebrow]");
+    const title = root?.querySelector("[data-story-title]");
+    const desc = root?.querySelector("[data-story-desc]");
+    const copyPanel = root?.querySelector("[data-story-copy]");
+    const dots = Array.from(root?.querySelectorAll("[data-story-dot]") || []);
+    const slides = Array.from(root?.querySelectorAll("[data-story-slide]") || []);
+    if (!root || !track || !dots.length || slides.length !== dots.length) return;
+    const content = [
+      {
+        eyebrow: "Connected workflow",
+        lead: "One workspace.",
+        accent: "Every assignment.",
+        desc: "Receive bank instructions, assign field engineers, track hold reasons, and follow every case through delivery.",
+      },
+      {
+        eyebrow: "Property valuations",
+        lead: "Guided reports.",
+        accent: "Built-in math.",
+        desc: "Prepare General and Agricultural valuations with property calculations, site photos, GPS route maps, and instant PDF previews.",
+      },
+      {
+        eyebrow: "Estimates to completion",
+        lead: "Cost baselines",
+        accent: "carried forward.",
+        desc: "Link detailed building or renovation estimates directly into Construction Progress and Completion bank reports.",
+      },
+      {
+        eyebrow: "Collections & protection",
+        lead: "Clear follow-ups.",
+        accent: "Verified access.",
+        desc: "Track agreed vs pending bank fees, automate morning digest and WhatsApp reminders, and safeguard sessions with two-factor sign in.",
+      },
+    ];
+    let index = 0, timer = null, paused = false;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const apply = (nextIndex) => {
+      index = ((nextIndex % slides.length) + slides.length) % slides.length;
+      track.style.transform = `translateX(-${index * 100}%)`;
+      slides.forEach((slide, i) => slide.setAttribute("aria-hidden", String(i !== index)));
+      dots.forEach((dot, i) => {
+        dot.classList.toggle("is-active", i === index);
+        dot.setAttribute("aria-selected", String(i === index));
+      });
+      const item = content[index];
+      if (eyebrow && title && desc && item) {
+        eyebrow.textContent = item.eyebrow;
+        title.replaceChildren(
+          document.createTextNode(item.lead),
+          document.createElement("br"),
+          Object.assign(document.createElement("span"), { textContent: item.accent }),
+        );
+        desc.textContent = item.desc;
+      }
+      copyPanel?.classList.remove("is-fading");
+    };
+    const show = (nextIndex) => {
+      if (reduced || !copyPanel) { apply(nextIndex); return; }
+      copyPanel.classList.add("is-fading");
+      window.setTimeout(() => apply(nextIndex), 150);
+    };
+    const start = () => {
+      window.clearInterval(timer);
+      if (reduced || paused || document.hidden) return;
+      timer = window.setInterval(() => show(index + 1), 6500);
+    };
+    dots.forEach((dot) => {
+      dot.addEventListener("click", () => { show(Number(dot.dataset.storyDot)); start(); });
+      dot.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight") { show(index + 1); dots[(index + 1) % dots.length].focus(); start(); }
+        if (event.key === "ArrowLeft") { show(index - 1); dots[(index - 1 + dots.length) % dots.length].focus(); start(); }
+      });
+    });
+    root.addEventListener("mouseenter", () => { paused = true; window.clearInterval(timer); });
+    root.addEventListener("mouseleave", () => { paused = false; start(); });
+    document.addEventListener("visibilitychange", () => (document.hidden ? window.clearInterval(timer) : start()));
+    apply(0);
+    start();
+  }
+
+  initStoryCarousel();
   initialize();
 })();

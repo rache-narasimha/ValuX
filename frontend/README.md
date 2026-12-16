@@ -1,8 +1,12 @@
 # Frontend Ownership Map
 
-The frontend intentionally uses plain browser JavaScript and stable global APIs.
-There is no bundler, so `<script>` order in each page is part of the runtime
-contract.
+The dashboard charts/period picker, assignment filters/summary/rows, task-detail
+views, shared controls, and report-form view helpers use Vue built by Vite from
+`frontend/ui/` into `assets/built/assignment-filters.js` (`npm --prefix frontend/ui run build`).
+Page controllers under `assets/js/` remain plain browser JavaScript modules with
+stable global APIs, so `<script>` order in each HTML page (loading the built
+bundle before `account-chrome.js` and dependent controllers) is part of the
+runtime contract.
 
 ## JavaScript
 

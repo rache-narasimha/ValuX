@@ -810,6 +810,20 @@ try:
     }, father), "invalid_request")
     assert service.list_tasks({"assignedToMe": "1", "search": routed["id"]}, employee)["total"] == 1
     assert service.list_tasks({"assignedToMe": "1", "search": routed["id"]}, father)["total"] == 0
+    # Unacknowledged assigned tasks stay pinned ahead of newer acknowledged tasks until actioned.
+    pin_tag = f"pin-{suffix}"
+    routed_pinned = service.create_task({
+        **payload("valuation-general", f"{pin_tag} Older unacked", assignee=employee["login_id"]),
+        "initialNote": "",
+    }, father)
+    acked_newer = service.create_task(payload("valuation-general", f"{pin_tag} Newer acked", assignee=employee["login_id"]), employee)
+    emp_rows = service.list_tasks({"assignedToMe": "1", "search": pin_tag}, employee)["items"]
+    assert [r["id"] for r in emp_rows] == [routed_pinned["id"], acked_newer["id"]]
+    assert emp_rows[0]["requiresAssigneeAck"] is True and emp_rows[1]["requiresAssigneeAck"] is False
+    service.update_payment(routed_pinned["id"], {"estimated": 1200, "version": routed_pinned["version"]}, employee)
+    emp_rows_after = service.list_tasks({"assignedToMe": "1", "search": pin_tag}, employee)["items"]
+    assert [r["id"] for r in emp_rows_after] == [acked_newer["id"], routed_pinned["id"]]
+    assert all(r["requiresAssigneeAck"] is False for r in emp_rows_after)
     paid = service.update_payment(routed["id"], {"estimated": 1000, "version": routed["version"]}, father)
     note = next(entry for entry in paid["activity"] if entry["details"].get("automatic"))
     assert note["details"]["changedFields"] == ["estimated fee"]

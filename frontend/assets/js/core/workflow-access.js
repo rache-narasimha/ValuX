@@ -47,7 +47,7 @@
       closeTask: !readOnly && canViewPayment && task.status === "Completed",
       reopenTask: !readOnly && Boolean(task && (user.role === "father" ? window.TaskStore?.canReopen(task, undefined, "father") : ownsTask && window.TaskStore?.canReopen(task, undefined, "employee"))),
       requestReopen: !readOnly && user.role === "employee" && ownsTask && Boolean(task && task.status === "Completed" && window.TaskStore && !window.TaskStore.canReopen(task, undefined, "employee")),
-      downloadFinalReport: !readOnly && Boolean(task && task.status === "Closed" && window.TaskStore?.finalArtifact(task)?.url),
+      downloadFinalReport: Boolean(task && task.status === "Closed" && window.TaskStore?.finalArtifact(task)?.url),
       cancelTask: !readOnly && Boolean(task && (user.role === "father"
         ? !["Closed", "Cancelled"].includes(task.status)
         : user.role === "employee" && user.databaseId && task.assigneeId === user.databaseId && ["In Progress", "On Hold"].includes(task.status))),

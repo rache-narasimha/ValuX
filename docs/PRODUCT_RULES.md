@@ -94,18 +94,19 @@ deferred, a separate explicit user request is required before implementation.
 - Read-only Monitor accounts retain full CEO read visibility: CEO dashboards,
   aggregate institution workload and financial analytics, all tasks, task
   details, payment status, work notes, activity history, active and inactive
-  institutions, active and retained report forms (read-only), and real-time
-  in-app notifications.
-- Read-only Monitor accounts cannot perform work, task, institution, or draft
-  mutations (`403`): they cannot create, assign, transfer, hold, resume,
-  complete, close, cancel, or reopen tasks, add work notes, update payments,
-  save/discard drafts, upload or remove attachments, generate final documents,
-  trigger completion emails, or modify institution settings.
-- All file downloads and Excel exports are restricted (`403`) for Monitor
-  accounts (`GET /downloads/*`, `GET /templates/*`, `/api/exports/workbook`,
-  `/api/progress/template`, non-preview artifact downloads, and `?download=1`).
-  Inline in-browser PDF report previews remain active and perform zero database
-  or object-storage writes.
+  institutions, active and retained report forms (read-only), inline PDF
+  previews, read-only Excel workbook exports (`#export-tasks`,
+  `#export-institutions`, `/api/exports/workbook`), read-only downloads of
+  existing generated/final/retained files and static blank templates, and
+  real-time in-app notifications.
+- Read-only Monitor accounts cannot perform any mutation (`403`): they cannot
+  create, assign, transfer, hold, resume, complete, close, cancel, or reopen
+  tasks, add work notes, update payments, record task template-download
+  timestamps, save/discard drafts, upload or remove attachments, generate or
+  overwrite final documents, trigger completion emails, dismiss daily payment
+  prompts, or modify institution settings.
+- Live inline in-browser PDF report previews and read-only exports/downloads
+  perform zero database or object-storage writes.
 - Monitor accounts are excluded from assignee lists and automated
   completed-report `To`/`CC` email recipients.
 
@@ -410,11 +411,15 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   employee's own assignments. Institution pages show workload to employees
   and reserve institution-wide payment totals for CEO and Monitor accounts.
 - Assignment lists export the complete currently filtered result set to a
-  typed Excel workbook. Its filename identifies the assignment or payment
-  view and applicable report, institution, period, and status filters.
-  The CEO institution directory exports its workload and financial
-  overview as ValuX_Institution_Overview.xlsx. Employees and read-only Monitor
-  accounts do not receive Excel exports or file downloads.
+  typed Excel workbook for all authenticated roles (Employees, CEO, and
+  Monitor), while suppressing payment columns as `NA`/blank on tasks where an
+  Employee does not have payment visibility. Its filename identifies the
+  assignment or payment view and applicable report, institution, period, and
+  status filters. The Institution Overview workbook
+  (`ValuX_Institution_Overview.xlsx`) is available only to CEO and Monitor
+  accounts. Monitor accounts retain read-only downloads of existing stored/final
+  report files and static templates, while all generating, uploading, saving,
+  and state-changing actions remain restricted.
 
 ## 7. Report-form boundary
 

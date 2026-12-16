@@ -264,23 +264,15 @@
       : bankUpload && task.institutionCode === "KB" ? "Valocity report"
       : artifact?.artifactType?.endsWith("_pdf") ? "PDF report" : "DOCX";
     if (artifact?.url) {
-      if (WorkflowAccess.isReadOnly()) {
-        download.hidden = true;
-        download.removeAttribute("href");
-        element("final-report-message").textContent = closed
-          ? `Final ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} and retained at closure (downloads disabled in Monitor mode).`
-          : `Completed ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} (downloads disabled in Monitor mode).`;
-      } else {
-        download.hidden = false;
-        download.title = `Download final ${artifactLabel}`;
-        download.setAttribute("aria-label", `Download final ${artifactLabel}`);
-        download.href = artifact.url;
-        download.setAttribute("download", artifact.filename || (task.reportGroup === "estimation" ? "final-estimation-report" : task.institutionCode === "KVB" ? "final-estimation.xlsx" : task.institutionCode === "KB" ? "final-valocity-report" : "final-report.docx"));
-        element("final-report-message").textContent = closed
-          ? `Final ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} and retained at closure.`
-          : `Completed ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)}.`;
-        if (artifact.url.startsWith("/downloads/")) verifyFinalReport(artifact);
-      }
+      download.hidden = false;
+      download.title = `Download final ${artifactLabel}`;
+      download.setAttribute("aria-label", `Download final ${artifactLabel}`);
+      download.href = artifact.url;
+      download.setAttribute("download", artifact.filename || (task.reportGroup === "estimation" ? "final-estimation-report" : task.institutionCode === "KVB" ? "final-estimation.xlsx" : task.institutionCode === "KB" ? "final-valocity-report" : "final-report.docx"));
+      element("final-report-message").textContent = closed
+        ? `Final ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)} and retained at closure.`
+        : `Completed ${artifactLabel} recorded ${WorkflowUI.date(artifact.generatedAt)}.`;
+      if (artifact.url.startsWith("/downloads/")) verifyFinalReport(artifact);
     } else {
       download.hidden = true;
       element("final-report-message").textContent = closed

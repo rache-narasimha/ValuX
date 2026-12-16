@@ -100,6 +100,14 @@ const store = context.window.TaskStore;
   store.acceptServerTask({ ...boundaryTask, status: "Closed", closedAt: "2026-11-09T18:30:00Z" });
   assert.equal(store.query({ ...november, status: "Completed", dateBasis: "status" }).total, 0);
   assert.equal(store.query({ ...november, status: "Closed", dateBasis: "status", period: "daily", periodReference: "2026-11-10" }).total, 1);
+  store.acceptServerTask({
+    ...task, id: "ACK-OLDER", updatedAt: "2026-11-01T10:00:00Z", requiresAssigneeAck: true,
+  });
+  store.acceptServerTask({
+    ...task, id: "NOACK-NEWER", updatedAt: "2026-11-15T10:00:00Z", requiresAssigneeAck: false,
+  });
+  const ordered = store.query({ group: "valuation", limit: 10 }).items.map((item) => item.id);
+  assert.ok(ordered.indexOf("ACK-OLDER") !== -1 && ordered.indexOf("ACK-OLDER") < ordered.indexOf("NOACK-NEWER"));
   await store.progressReportsFor("CANARA-EST-291026");
   await store.removeInstitutionArtifact(task.id);
   assert.ok(requests.some((entry) => entry.path === "/api/tasks"));

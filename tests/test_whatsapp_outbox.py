@@ -4,6 +4,7 @@ import hmac
 import json
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote
 
@@ -190,6 +191,23 @@ def run(database):
             assert sent_payload["type"] == "text"
             assert sent_payload["to"] == "919849000001"
             assert "My Account" in sent_payload["text"]["body"] and "turned off" in sent_payload["text"]["body"]
+
+        # Confirm migration 024 grants every least-privilege column/table needed by scheduled WA dispatch.
+        grant_sql = (
+            Path(__file__).resolve().parent.parent
+            / "backend" / "app" / "persistence" / "migrations" / "024_whatsapp_worker_grants.sql"
+        ).read_text(encoding="utf-8")
+        for required in (
+            "valux_whatsapp_worker",
+            "read_only",
+            "task_code",
+            "opted_out_at",
+            "INSERT (id, activity_id, task_id, recipient_id, contact_revision, reminder_slot)",
+            "app.task_payments",
+            "app.task_activities",
+            "app.report_drafts",
+        ):
+            assert required in grant_sql, f"Missing worker grant clause: {required}"
 
 
 if __name__ == "__main__":
