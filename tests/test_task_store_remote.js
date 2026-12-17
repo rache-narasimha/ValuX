@@ -84,6 +84,17 @@ const store = context.window.TaskStore;
   assert.equal(reopened.latestDocx, null);
   assert.equal(reopened.reportGeneratedAt, null);
 
+  const requestCount = requests.length;
+  for (const agreed of [0, "0.00", "-0.01", "0.004"]) {
+    await assert.rejects(store.updatePayment(baseTask.id, { agreed, received: 0 }), {
+      message: "Enter a positive agreed fee or leave it blank.",
+    });
+  }
+  assert.equal(requests.length, requestCount);
+  assert.equal(store.agreedFeeError(""), "");
+  await store.updatePayment(baseTask.id, { agreed: "0.01", received: 0 });
+  assert.equal(requests.at(-1).body.agreed, "0.01");
+
   let role = "father";
   context.WorkflowAccess = context.window.WorkflowAccess = { currentRole: () => role, visible: () => true };
   context.window.InstitutionStore = { active: () => [{ code: "CANARA", type: "NBFC" }] };

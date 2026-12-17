@@ -105,19 +105,20 @@
   }
 
   function refreshPaymentSetupPreview() {
-    const summary = TaskStore.paymentSummary({
+    const agreed = element("setup-agreed-fee").value;
+    const summary = TaskStore.agreedFeeError(agreed) ? null : TaskStore.paymentSummary({
       ...task,
       payment: {
         ...task.payment,
         estimated: element("setup-estimated-fee").value,
-        agreed: element("setup-agreed-fee").value,
+        agreed,
         received: element("setup-received-fee").value,
         dueDate: element("setup-payment-due-date").value,
       },
     });
-    element("setup-outstanding-fee").textContent = summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding);
-    element("setup-payment-status").textContent = TaskStore.paymentStatusLabel(summary);
-    element("setup-payment-status").className = `payment-badge ${WorkflowUI.paymentClass(summary.overdue ? "Overdue" : summary.status)}`;
+    element("setup-outstanding-fee").textContent = summary?.outstanding == null ? "N/A" : WorkflowUI.currency(summary.outstanding);
+    element("setup-payment-status").textContent = summary ? TaskStore.paymentStatusLabel(summary) : "Check agreed fee";
+    element("setup-payment-status").className = summary ? `payment-badge ${WorkflowUI.paymentClass(summary.overdue ? "Overdue" : summary.status)}` : "payment-badge";
   }
 
   function openPaymentSetupModal() {
@@ -517,9 +518,15 @@
       element("setup-estimated-fee").focus();
       return;
     }
+    const feeError = TaskStore.agreedFeeError(agreed);
+    if (feeError) {
+      showModalError("payment-setup-error", feeError);
+      element("setup-agreed-fee").focus();
+      return;
+    }
     const preview = TaskStore.paymentSummary({ ...task, payment: { ...task.payment, estimated, agreed, received, dueDate } });
     if (preview.basis === null) {
-      showModalError("payment-setup-error", "Enter a valid non-negative estimated or agreed fee before opening the report.");
+      showModalError("payment-setup-error", "Enter a valid estimated or agreed fee before opening the report.");
       element("setup-estimated-fee").focus();
       return;
     }

@@ -300,6 +300,18 @@ try:
         lambda: service.update_payment(valuation["id"], {"version": valuation["version"], "estimated": 5000}, employee),
         "forbidden",
     )
+    for invalid_fee in (0, "0.00", "-0.01", "0.004"):
+        rejected = expect_error(lambda: service.update_payment(
+            valuation["id"], {"version": valuation["version"], "agreed": invalid_fee, "received": 0}, father,
+        ), "invalid_request")
+        assert str(rejected) == "Enter a positive agreed fee or leave it blank."
+    unchanged_payment = service.get_task(valuation["id"])
+    assert unchanged_payment["version"] == valuation["version"]
+    assert unchanged_payment["payment"]["status"] == "Not Set"
+    valuation = service.update_payment(
+        valuation["id"], {"version": valuation["version"], "agreed": "0.01", "received": 0}, father,
+    )
+    assert valuation["payment"]["status"] == "Pending" and valuation["payment"]["outstanding"] == 0.01
     valuation = service.update_payment(
         valuation["id"],
         {"version": valuation["version"], "estimated": 5000, "agreed": 4500, "received": 4500, "dueDate": today.isoformat()},

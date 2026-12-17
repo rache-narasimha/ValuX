@@ -116,17 +116,20 @@ def period_timestamps(period_value: Any, reference_value: Any = None) -> tuple[d
     )
 
 
-def _money(value: Any) -> Decimal | None:
+def _money(
+    value: Any, *, minimum: Decimal = Decimal("0"),
+    error_message: str = "Payment amounts must be valid positive numbers or left blank.",
+) -> Decimal | None:
     text = "" if value is None else str(value).strip()
     if not text:
         return None
     try:
         amount = Decimal(text.replace(",", ""))
+        if not amount.is_finite() or amount < minimum:
+            raise WorkflowError(error_message)
+        return amount.quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError) as error:
-        raise WorkflowError("Payment amounts must be valid positive numbers or left blank.") from error
-    if not amount.is_finite() or amount < 0:
-        raise WorkflowError("Payment amounts must be valid positive numbers or left blank.")
-    return amount.quantize(Decimal("0.01"))
+        raise WorkflowError(error_message) from error
 
 
 def _bounded_integer(value: Any, default: int, minimum: int, maximum: int, message: str) -> int:
@@ -1543,7 +1546,10 @@ def update_payment(task_code: str, payload: dict[str, Any], session: dict[str, A
         if row["status"] in {"Closed", "Cancelled"}:
             raise WorkflowError(f"Payment cannot be updated for a {row['status'].lower()} task.", 409, "invalid_transition")
         estimated = _money(values.get("estimated"))
-        agreed = _money(values.get("agreed"))
+        agreed = _money(
+            values.get("agreed"), minimum=Decimal("0.01"),
+            error_message="Enter a positive agreed fee or leave it blank.",
+        )
         received = _money(values.get("received")) or Decimal("0")
         basis = agreed if agreed is not None else estimated
         if basis is not None and received > basis:

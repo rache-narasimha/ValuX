@@ -361,6 +361,55 @@ try:
         assert "Sunday Restore Drill" in html_body
         assert "WhatsApp Outbox" in plain
 
+    # Test Cloud Run Errors (24h) check: metadata error must WARN (never silently OK),
+    # and ERROR log entries must surface the service/job source in WARN details.
+    class _FakeResp:
+        def __init__(self, payload: dict):
+            self._raw = json.dumps(payload).encode("utf-8")
+
+        def read(self, _n: int = -1) -> bytes:
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    with patch.dict("os.environ", {"OPS_GCP_PROJECT": "valux-prod"}), patch.object(
+        status_report, "urlopen", side_effect=OSError("metadata down")
+    ):
+        meta_err = status_report.check_gcp_runtime()
+        assert meta_err.state == "WARN", f"Expected WARN on metadata failure, got {meta_err}"
+        assert "metadata unavailable" in meta_err.summary
+
+    def fake_urlopen(req, timeout=0):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "metadata.google.internal" in url:
+            return _FakeResp({"access_token": "tok-test"})
+        return _FakeResp(
+            {
+                "entries": [
+                    {
+                        "resource": {
+                            "type": "cloud_run_revision",
+                            "labels": {"service_name": "valux-prod-wa-worker"},
+                        },
+                        "httpRequest": {"status": 500},
+                    }
+                ]
+            }
+        )
+
+    with patch.dict("os.environ", {"OPS_GCP_PROJECT": "valux-prod"}), patch.object(
+        status_report, "urlopen", side_effect=fake_urlopen
+    ):
+        log_warn = status_report.check_gcp_runtime()
+        assert log_warn.state == "WARN", f"Expected WARN on error entries, got {log_warn}"
+        assert "1 ERROR log(s)" in log_warn.summary
+        assert "valux-prod-wa-worker" in log_warn.detail
+        assert "HTTP 500" in log_warn.detail
+
     print("PASS: monthly/yearly CEO matrix & Top-3 summaries, HTML/CC emails, and daily ops status report")
 finally:
     database.rollback()

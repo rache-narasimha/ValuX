@@ -239,6 +239,8 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   form fields and generated report content.
 - Payment fields include estimated fee, agreed fee, received amount, due date,
   derived outstanding amount, and derived payment status.
+- Leave the agreed fee blank or enter at least ₹0.01. An amount received of
+  zero is allowed.
 - Income earned uses agreed fee when present; otherwise it uses estimated fee.
   It is earned when work enters the firm's queue, not only on completion.
 - Outstanding is always `agreed or estimated fee - received amount`; it is not

@@ -30,24 +30,25 @@
   function refreshSummary() {
     const task = TaskStore.get(activeTaskId);
     if (!task) return;
-    const preview = { ...task, payment: { ...task.payment, ...values() } };
-    const summary = TaskStore.paymentSummary(preview);
-    document.getElementById("shared-payment-outstanding").textContent = summary.outstanding === null ? "N/A" : WorkflowUI.currency(summary.outstanding);
-    document.getElementById("shared-payment-state").textContent = TaskStore.paymentStatusLabel(summary);
+    const draft = values();
+    const feeError = TaskStore.agreedFeeError(draft.agreed);
+    const summary = feeError ? null : TaskStore.paymentSummary({ ...task, payment: { ...task.payment, ...draft } });
+    document.getElementById("shared-payment-outstanding").textContent = summary?.outstanding == null ? "N/A" : WorkflowUI.currency(summary.outstanding);
+    document.getElementById("shared-payment-state").textContent = summary ? TaskStore.paymentStatusLabel(summary) : "Check agreed fee";
     const close = document.getElementById("shared-close-request");
-    close.disabled = saving || task.status !== "Completed" || summary.status !== "Fully Received" || summary.outstanding !== 0;
-    const reason = task.status !== "Completed"
+    close.disabled = saving || task.status !== "Completed" || summary?.status !== "Fully Received" || summary?.outstanding !== 0;
+    const reason = feeError || (task.status !== "Completed"
       ? "Complete the report task to enable closing."
       : summary.outstanding === null
         ? "Enter the agreed or estimated fee before closing."
         : summary.outstanding !== 0
           ? "Settle the outstanding payment before closing."
-          : "Payment is settled; the request can be closed.";
+          : "Payment is settled; the request can be closed.");
     document.getElementById("shared-close-reason").textContent = reason;
     close.parentElement.title = reason;
     const warning = document.getElementById("shared-payment-warning");
-    warning.hidden = !summary.outsideStandard;
-    warning.textContent = summary.outsideStandard ? "This due date is beyond the standard seven-day period after completion." : "";
+    warning.hidden = !summary?.outsideStandard;
+    warning.textContent = summary?.outsideStandard ? "This due date is beyond the standard seven-day period after completion." : "";
   }
 
   function close() {

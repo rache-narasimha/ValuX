@@ -80,6 +80,13 @@
     return number;
   }
 
+  function agreedFeeError(value) {
+    const text = String(value ?? "").trim();
+    const amount = Number(text.replaceAll(",", ""));
+    return text && (!Number.isFinite(amount) || amount < 0.01)
+      ? "Enter a positive agreed fee or leave it blank." : "";
+  }
+
   function billingBasis(payment) {
     const agreed = numericOrNull(payment?.agreed);
     if (agreed !== null) return { amount: agreed, source: "Agreed fee" };
@@ -209,7 +216,11 @@
   function resume(taskId, note) { return remoteAction(taskId, "resume", { note }); }
   function markReportGenerated(taskId, format) { return remoteAction(taskId, "report-generated", { format }); }
   function complete(taskId, note) { return remoteAction(taskId, "complete", { note }); }
-  function updatePayment(taskId, values) { return remoteAction(taskId, "payment", values); }
+  async function updatePayment(taskId, values) {
+    const error = agreedFeeError(values?.agreed);
+    if (error) throw new Error(error);
+    return remoteAction(taskId, "payment", values);
+  }
   function close(taskId, note) { return remoteAction(taskId, "close", { note }); }
   function reopen(taskId, note) { return remoteAction(taskId, "reopen", { note }); }
   function requestReopen(taskId, note) { return remoteAction(taskId, "reopen-request", { note }); }
@@ -382,7 +393,7 @@
     STATUSES, STATUS_DATE_FIELDS, VALUATION_TYPES, PAYMENT_STATUS_PAIRS, FEE_RECORDED, HOLD_REASONS, CANCELLATION_REASONS, EMPLOYEES, REPORTS,
     create, get, query, summary, addNote, assign, putOnHold, resume,
     markReportGenerated, complete, updatePayment, close, reopen, requestReopen, decideApproval, cancel, removeInstitutionArtifact,
-    matchesPeriod, periodBounds, dueDateRange, billingBasis, paymentSummary, paymentStatusLabel, needsPaymentFollowUp, normalizePaymentFilter, all,
+    matchesPeriod, periodBounds, dueDateRange, agreedFeeError, billingBasis, paymentSummary, paymentStatusLabel, needsPaymentFollowUp, normalizePaymentFilter, all,
     canReopen, reopenDeadline, storageStatus, requiredArtifactLabel, latestArtifact,
     finalArtifact, hasFreshRequiredArtifact, requiresInstitutionOfflineArtifact, estimationCandidates, progressReportsFor,
     loadAll, loadTask, refresh: loadTask, acceptServerTask: cacheRemote, fetchTasks, eligibleEstimations,

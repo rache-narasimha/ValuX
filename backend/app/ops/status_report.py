@@ -370,8 +370,12 @@ def check_gcp_runtime() -> CheckResult:
         )
         with urlopen(token_req, timeout=3) as resp:
             token = json.loads(resp.read(4096).decode("utf-8"))["access_token"]
-    except Exception:
-        return CheckResult("Cloud Run Errors (24h)", "OK", "Skipped (metadata server unavailable outside GCP)")
+    except Exception as error:
+        return CheckResult(
+            "Cloud Run Errors (24h)",
+            "WARN",
+            f"Logging check skipped (GCP metadata unavailable: {type(error).__name__})",
+        )
 
     try:
         since = (datetime.now(UTC) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -400,13 +404,21 @@ def check_gcp_runtime() -> CheckResult:
         if not entries:
             return CheckResult("Cloud Run Errors (24h)", "OK", f"0 ERROR entries in {project} (24h)")
         first = entries[0]
+        labels = (first.get("resource") or {}).get("labels") or {}
+        source = (
+            labels.get("service_name")
+            or labels.get("job_name")
+            or (first.get("resource") or {}).get("type")
+            or "cloud-run"
+        )
+        http_status = (first.get("httpRequest") or {}).get("status")
         msg = (
             first.get("textPayload")
-            or (first.get("httpRequest") or {}).get("status")
+            or (f"HTTP {http_status}" if http_status else None)
             or (first.get("jsonPayload") or {}).get("message")
             or "See Cloud Logging"
         )
-        detail = f"Latest: {str(msg)[:140]}"
+        detail = f"Latest ({source}): {str(msg)[:140]}"
         label = "25+" if len(entries) >= 25 else str(len(entries))
         return CheckResult("Cloud Run Errors (24h)", "WARN", f"{label} ERROR log(s) in {project} (24h)", detail)
     except Exception as error:
