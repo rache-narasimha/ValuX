@@ -55,9 +55,36 @@ def lock_valuation_family(database, source_id):
         database.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"valuation-family:{root}",))
 
 
-def valuation_lock(database, source_id):
-    family = valuation_family(database, source_id)
-    completed = family["last_completed"]
+def matching_valuation(database, institution_id, customer, property_brief):
+    # A name alone cannot identify the property. Normalize case and word separators in both fields.
+    return database.execute(
+        """
+        WITH identity AS (
+            SELECT LOWER(BTRIM(regexp_replace(%s, '[[:space:][:punct:]]+', ' ', 'g'))) AS customer,
+                   LOWER(BTRIM(regexp_replace(%s, '[[:space:][:punct:]]+', ' ', 'g'))) AS property_brief
+        )
+        SELECT t.* FROM app.tasks t CROSS JOIN identity i
+        WHERE t.institution_id = %s AND t.report_group IN ('valuation', 'revaluation')
+          AND t.loan_reference_task_id IS NULL AND t.status <> 'Cancelled'
+          AND COALESCE(t.last_completed_at, t.completed_at) IS NOT NULL
+          AND i.customer <> '' AND i.property_brief <> ''
+          AND LOWER(BTRIM(regexp_replace(t.customer_name, '[[:space:][:punct:]]+', ' ', 'g'))) = i.customer
+          AND LOWER(BTRIM(regexp_replace(t.property_brief, '[[:space:][:punct:]]+', ' ', 'g'))) = i.property_brief
+        ORDER BY COALESCE(t.last_completed_at, t.completed_at) DESC, t.task_code DESC
+        LIMIT 1
+        """,
+        (customer, property_brief, institution_id),
+    ).fetchone()
+
+
+def valuation_lock(database, source):
+    family = valuation_family(database, source["id"])
+    completed, recent_code = family["last_completed"], family["recent_code"]
+    matching = matching_valuation(database, source["institution_id"], source["customer_name"], source["property_brief"])
+    if matching:
+        matching_date = matching["last_completed_at"] or matching["completed_at"]
+        if not completed or matching_date > completed:
+            completed, recent_code = matching_date, matching["task_code"]
     if not completed:
         return None
     until = after_months(completed, 6)
@@ -66,7 +93,7 @@ def valuation_lock(database, source_id):
     return {
         "code": "revaluation_recent",
         "eligibleOn": until.isoformat(),
-        "relatedTaskId": family["recent_code"],
+        "relatedTaskId": recent_code,
         "scope": f"{family['root_id']}:{completed.isoformat()}",
         "message": f"A valuation or revaluation was completed recently. Eligible from {until:%d %b %Y}.",
     }

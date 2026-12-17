@@ -173,6 +173,51 @@ try:
     assert cleaned_payload["photos"] == [] and cleaned_payload["map"] is None
     original_code = valuation["id"]
     original_file = valuation["latestDocx"]["id"]
+    manual_input = {
+        **valuation_input, "reportKey": "revaluation", "valuationType": "general",
+        "customerName": valuation_input["customerName"].upper(), "branch": "Alternate branch",
+        "propertyBrief": valuation_input["propertyBrief"].replace(" ", "  ") + ".",
+    }
+    manual_lock = expect_error(lambda: service.create_task(manual_input, father), "revaluation_source_match")
+    assert manual_lock.details["sourceTask"]["id"] == original_code and manual_lock.details["locked"]
+    expect_error(lambda: service.create_task({**manual_input, "allowSimilarTaskId": original_code}, father),
+                 "revaluation_source_match")
+    expect_error(lambda: service.create_task({**manual_input, "valuationType": ""}, father), "invalid_request")
+    for subtype in ("general", "agricultural"):
+        manual = service.create_task({
+            **manual_input, "valuationType": subtype, "propertyBrief": f"Separate {subtype} property {suffix}",
+            "assignee": employee["display_name"],
+        }, employee)
+        assert "-REVAL-" in manual["id"] and manual["reportGroup"] == "revaluation"
+        assert manual["reportKey"] == f"valuation-{subtype}"
+        assert not manual["linkedValuationId"] and not manual["linkedValuationArtifactId"]
+        assert manual["revaluationManualEntry"] and report_service.get_draft(manual["id"], employee) is None
+        draft = report_service.save_draft(manual["id"], {
+            "reportKey": manual["reportKey"], "revision": 0, "payload": {"preparationMethod": "online", "values": {}},
+        }, employee)
+        assert draft["payload"]["preparationMethod"] == "online"
+
+    # Age the fixture inside a savepoint to check eligible manual entry and then a
+    # new cooldown when that independent Re-Valuation completes.
+    database.execute("SAVEPOINT eligible_manual_revaluation")
+    database.execute("""
+        UPDATE app.tasks SET completed_at = NOW() - INTERVAL '7 months', last_completed_at = NOW() - INTERVAL '7 months'
+        WHERE task_code = %s
+    """, (original_code,))
+    manual_match = expect_error(lambda: service.create_task(manual_input, father), "revaluation_source_match")
+    assert manual_match.details["sourceTask"]["id"] == original_code and not manual_match.details["locked"]
+    confirmed_manual = service.create_task({**manual_input, "allowSimilarTaskId": original_code}, father)
+    assert not confirmed_manual["linkedValuationId"]
+    database.execute("""
+        UPDATE app.tasks SET status = 'Completed', completed_at = clock_timestamp(), last_completed_at = clock_timestamp()
+        WHERE task_code = %s
+    """, (confirmed_manual["id"],))
+    manual_source = {**manual_input, "linkedValuationId": original_code}
+    resumed_lock = expect_error(lambda: service.create_task(manual_source, father), "revaluation_recent")
+    assert resumed_lock.details["relatedTaskId"] == confirmed_manual["id"]
+    database.execute("ROLLBACK TO SAVEPOINT eligible_manual_revaluation")
+    database.execute("RELEASE SAVEPOINT eligible_manual_revaluation")
+
     child_input = {**payload("revaluation", f"Revaluation {suffix}"), "linkedValuationId": original_code}
     assert service.eligible_valuations({"search": suffix})["items"][0]["id"] == original_code
     initial_reval_lock = expect_error(lambda: service.create_task(child_input, father), "revaluation_recent")

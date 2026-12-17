@@ -948,20 +948,26 @@ Unassigned -> In Progress -> On Hold -> In Progress -> Completed -> Closed
   map inputs and a generated DOCX. Offline upload qualifies with the retained
   DOCX or PDF and requires no separate media upload or preview. Only Filled
   template requires a prior template download.
-- Revaluation is a separate assignment linked to a Completed or Closed
-  General or Agricultural Valuation or Revaluation. It pins the selected retained report version
-  and starts with an editable copy of its saved fields, excluding photos and maps.
+- Revaluation is a separate assignment. Users can link a Completed or Closed
+  General or Agricultural Valuation or Revaluation. A linked assignment pins the
+  selected retained report version and starts with an editable copy of its saved
+  fields, excluding photos and maps.
   It uses the original preparation method by default and offers the applicable
   valuation methods, including existing bank-specific routes. When only an
   uploaded file is available, the original remains selectable and users can refer
-  to the retained file to enter missing details. Revaluation has its own task ID,
+  to the retained file to enter missing details. Without a link, users select
+  General or Agricultural and start with the standard valuation preparation flow.
+  Revaluation has its own task ID,
   workflow and payment. The original task shows the Re-Valuation count and
   a newest-first table of linked Task IDs, assignment dates, and statuses.
   It receives audit events for creation, completion, reopening,
   cancellation and closure.
-- A linked property is locked for another revaluation until six calendar
-  months after the fresh valuation or latest completed revaluation. Closing
-  or reopening a report preserves its last completion for this lock. Locked
+- A known property is locked for another revaluation until six calendar
+  months after the fresh valuation or latest completed revaluation. When
+  creating an unlinked revaluation, ValuX shows the latest prior report with
+  matching applicant and property details at the same institution. Users can
+  continue without a link once eligible. Closing or reopening a report
+  preserves its last completion for this lock. Locked
   reports remain visible. A CEO exception allows one new revaluation.
 - A recently completed estimate requires a CEO exception for another estimate
   in the same institution and branch with the same applicant and substantially

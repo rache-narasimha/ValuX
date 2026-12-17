@@ -787,7 +787,7 @@ def query_task_detail(database, task_code: str):
             OR (parent.report_group IN ('valuation', 'revaluation') AND child.linked_valuation_task_id = parent.id)
         WHERE parent.task_code = %s
         ORDER BY CASE WHEN parent.report_group = 'estimation' THEN child.created_at END,
-                 CASE WHEN parent.report_group = 'valuation' THEN child.created_at END DESC,
+                 CASE WHEN parent.report_group IN ('valuation', 'revaluation') THEN child.created_at END DESC,
                  child.id
         """,
         (task_code,),
@@ -1046,8 +1046,14 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
     _require_writable_actor(actor, "Read-only monitor accounts cannot create tasks.")
     report_key = _required(payload.get("reportKey"), "Select a supported report type.")
     revaluation = report_key == "revaluation"
+    original_code = _text(payload.get("linkedValuationId")) if revaluation else ""
+    if revaluation and not original_code:
+        valuation_type = _text(payload.get("valuationType"))
+        if valuation_type not in {"general", "agricultural"}:
+            raise WorkflowError("Select General Property or Agricultural Land for this Re-Valuation.")
+        report_key = f"valuation-{valuation_type}"
     loan_reference_code = _text(payload.get("loanReferenceId"))
-    if (loan_reference_code or payload.get("existingLoan") is True) and report_key != "valuation-general":
+    if (loan_reference_code or payload.get("existingLoan") is True) and (revaluation or report_key != "valuation-general"):
         raise WorkflowError("Existing loan facilities can reference only a General Property Valuation.")
     if payload.get("existingLoan") is True and not loan_reference_code:
         raise WorkflowError("Select the prior General Property Valuation.")
@@ -1072,7 +1078,7 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
 
     with connection() as database:
         institution = database.execute("SELECT * FROM app.institutions WHERE code = %s AND (active = TRUE OR %s) FOR SHARE",
-                                       (institution_code, revaluation)).fetchone()
+                                       (institution_code, bool(original_code))).fetchone()
         if not institution:
             raise WorkflowError("The selected institution is inactive or no longer available.")
         assignee = None
@@ -1092,10 +1098,9 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
         override_note = None
         loan_reference = None
         loan_artifact = None
-        if revaluation:
+        if original_code:
             from ..reports.service import revaluation_inputs
 
-            original_code = _required(payload.get("linkedValuationId"), "Select a Completed or Closed valuation.")
             source = _task_row(database, original_code)
             report_locks.lock_valuation_family(database, source["id"])
             original = _task_row(database, original_code, lock=True)
@@ -1103,13 +1108,28 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
                 raise WorkflowError("Select a Completed or Closed valuation.")
             if original["institution_id"] != institution["id"]:
                 raise WorkflowError("The revaluation institution must match the linked valuation.")
-            restriction = report_locks.valuation_lock(database, original["id"])
+            restriction = report_locks.valuation_lock(database, original)
             if restriction:
                 exception, override_note = approvals.require_exception(database, actor, "revaluation", original, restriction, payload)
             report_key = original["report_key"]
             branch, customer, property_brief = (original[key] for key in ("branch", "customer_name", "property_brief"))
             original_artifact = original.get("final_artifact_id") if original["status"] == "Closed" else original.get("latest_artifact_id")
             seed = revaluation_inputs(database, original)
+        elif revaluation:
+            previous = report_locks.matching_valuation(database, institution["id"], customer, property_brief)
+            if previous:
+                report_locks.lock_valuation_family(database, previous["id"])
+                restriction = report_locks.valuation_lock(database, previous)
+                if restriction or _text(payload.get("allowSimilarTaskId")) != previous["task_code"]:
+                    message = (
+                        f"{restriction['message']} Select a Completed or Closed report to request early Re-Valuation."
+                        if restriction else
+                        "Review the earlier report for this applicant and property. You can link it or continue with manual entry."
+                    )
+                    raise WorkflowError(message, 409, "revaluation_source_match", {
+                        "sourceTask": _task_reference(previous),
+                        "locked": bool(restriction),
+                    })
         elif loan_reference_code:
             from ..reports.service import loan_reference_inputs
 
@@ -1258,7 +1278,7 @@ def create_task(payload: dict[str, Any], session: dict[str, Any]) -> dict[str, A
                     linked["id"] if linked else None, linked_snapshot["id"] if linked_snapshot else None,
                     ref_est["id"] if ref_est else None, ref_est_snapshot["id"] if ref_est_snapshot else None,
                     duplicate_key, original["id"] if original else None, original_artifact,
-                    seed["manual"] if seed else False, seed["source"] if seed else None,
+                    seed["manual"] if seed else revaluation, seed["source"] if seed else None,
                 ),
             )
         except IntegrityError as error:
@@ -1709,7 +1729,7 @@ def eligible_valuations(options, session=None):
         for row in rows:
             item = _task_payload(row, session=session)
             if not loan_reference:
-                restriction = report_locks.valuation_lock(database, row["id"])
+                restriction = report_locks.valuation_lock(database, row)
                 if restriction and not approvals.approved(database, actor, "revaluation", restriction["scope"]):
                     item["eligibilityLock"] = approvals.describe(database, actor, "revaluation", row, restriction)
             items.append(item)

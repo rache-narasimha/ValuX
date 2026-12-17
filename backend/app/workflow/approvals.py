@@ -100,7 +100,7 @@ def request(database, row, actor, kind, payload):
     elif kind == "revaluation":
         if row["report_group"] not in {"valuation", "revaluation"} or row["status"] not in {"Completed", "Closed"}:
             raise service.WorkflowError("Select a Completed or Closed valuation.")
-        restriction = report_locks.valuation_lock(database, row["id"])
+        restriction = report_locks.valuation_lock(database, row)
         if not restriction:
             raise service.WorkflowError("This valuation is already eligible for revaluation.", 409, "approval_not_needed")
         scope = restriction["scope"]

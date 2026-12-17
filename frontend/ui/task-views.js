@@ -149,8 +149,8 @@ export function paintActivity(host, events) {
 
 export function paintRevaluations(host, task) {
   const link = id => h("a", { class: "quiet-link", href: taskUrl(id) }, id);
-  if (task.reportGroup === "revaluation") {
-    const source = task.linkedValuationId;
+  const source = task.linkedValuationId;
+  if (source) {
     const artifact = task.linkedValuationArtifactId;
     const download = artifact
       ? h("a", { class: "quiet-link", href: `/api/tasks/${encodeURIComponent(source)}/artifacts/${encodeURIComponent(artifact)}/download` }, "Download source report")

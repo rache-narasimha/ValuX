@@ -31,6 +31,7 @@
   const similarDetails = document.getElementById("similar-task-details");
   const similarOpen = document.getElementById("similar-task-open");
   const similarProceed = document.getElementById("similar-task-proceed");
+  const similarLinkValuation = document.getElementById("similar-task-link-valuation");
   const similarCancel = document.getElementById("similar-task-cancel");
   const initialNote = document.getElementById("initial-note");
   const linkedModal = document.getElementById("linked-estimation-modal");
@@ -127,21 +128,22 @@
   function isGeneralValuation() { return reportType.value === "valuation" && valuationType.value === "general"; }
   function isExistingLoan() { return isGeneralValuation() && existingLoan.value === "yes"; }
   function isOptionalValuationReference() { return isGeneralValuation() && !isExistingLoan(); }
-  function needsLinkedReport() { return isExistingLoan() || ["progress", "completion", "revaluation"].includes(reportType.value); }
-  function supportsLinkedPicker() { return needsLinkedReport() || isOptionalValuationReference(); }
+  function needsLinkedReport() { return isExistingLoan() || ["progress", "completion"].includes(reportType.value); }
+  function supportsLinkedPicker() { return needsLinkedReport() || isRevaluation() || isOptionalValuationReference(); }
   function activeEligibleKey() {
     return isExistingLoan() ? "existing-loan" : isOptionalValuationReference() ? "valuation-general" : reportType.value;
   }
   function linkedReportName() { return isRevaluation() || isExistingLoan() ? "valuation" : "estimation"; }
   function linkedRequiredMessage() {
-    return isRevaluation() || isExistingLoan() ? "Select a Completed or Closed valuation before creating this assignment."
+    return isExistingLoan() ? "Select a Completed or Closed valuation before creating this assignment."
       : "Select one eligible finalized estimation report before creating this assignment.";
   }
 
   function refreshReportType() {
-    valuationWrap.hidden = reportType.value !== "valuation";
-    valuationType.required = reportType.value === "valuation";
-    if (reportType.value !== "valuation") valuationType.value = "";
+    const needsValuationType = reportType.value === "valuation" || (isRevaluation() && !linkedEstimation.value);
+    valuationWrap.hidden = !needsValuationType;
+    valuationType.required = needsValuationType;
+    if (reportType.value !== "valuation" && !isRevaluation()) valuationType.value = "";
     document.getElementById("existing-loan-wrap").hidden = !isGeneralValuation();
     if (!isGeneralValuation()) existingLoan.value = "no";
     const linkedReport = supportsLinkedPicker();
@@ -150,21 +152,21 @@
     linkedEstimation.required = false;
     if (linkedReport) {
       const label = linkedEstimationWrap.querySelector("label");
-      label.classList.toggle("required", !optionalReference);
+      label.classList.toggle("required", needsLinkedReport());
       label.textContent = optionalReference
         ? "Reference estimate report (Optional)"
-        : `Linked ${linkedReportName()} report`;
+        : isRevaluation() ? "Link previous valuation (Optional)" : `Linked ${linkedReportName()} report`;
       if (!linkedEstimation.value) {
         document.getElementById("linked-estimation-selection").textContent = selectedEstimationLabel(null);
       }
       document.getElementById("linked-estimation-help").textContent = isRevaluation()
-        ? "Choose a Completed or Closed valuation to start the Re-Valuation."
+        ? "Link a Completed or Closed report to carry over saved fields or reference the original file. Leave blank to enter details manually."
         : isExistingLoan()
           ? "Choose a prior General Property report for this property."
           : optionalReference
           ? "Optional for Under Construction valuations. Selecting an estimate pre-fills editable assignment details and Under Construction estimated component costs."
           : "Choose one finalized eligible estimation. Search and filtering are available in the selection window.";
-      clearLinkedButton.hidden = !((optionalReference || isExistingLoan()) && linkedEstimation.value);
+      clearLinkedButton.hidden = !((optionalReference || isExistingLoan() || isRevaluation()) && linkedEstimation.value);
     }
     else {
       linkedEstimation.value = "";
@@ -184,19 +186,25 @@
 
   function selectedEstimationLabel(candidate) {
     if (candidate) return `${candidate.id} · ${candidate.customerName} · ${candidate.propertyBrief}`;
+    if (isRevaluation()) return "Choose a previous valuation";
     return isOptionalValuationReference()
       ? "Optional — choose a reference estimate report"
       : `Choose an eligible ${linkedReportName()} report`;
   }
 
   function selectLinkedEstimation(candidate) {
+    if (isRevaluation() && candidate?.id !== selectedLinkedCandidate?.id) continuationId = null;
     lockOverride = null;
     selectedLinkedCandidate = candidate || null;
     linkedEstimation.innerHTML = '<option value="">Select a finalized estimation report</option>';
     if (candidate) linkedEstimation.add(new Option(selectedEstimationLabel(candidate), candidate.id));
     linkedEstimation.value = candidate?.id || "";
     document.getElementById("linked-estimation-selection").textContent = selectedEstimationLabel(candidate);
-    clearLinkedButton.hidden = !((isOptionalValuationReference() || isExistingLoan()) && candidate);
+    clearLinkedButton.hidden = !((isOptionalValuationReference() || isExistingLoan() || isRevaluation()) && candidate);
+    if (isRevaluation()) {
+      hideSimilarWarning();
+      refreshReportType();
+    }
     applyLinkedEstimation();
     hasUnsavedChanges = true;
   }
@@ -328,7 +336,7 @@
     branch.value = linked.branch;
     customerName.value = linked.customerName;
     propertyBrief.value = linked.propertyBrief;
-    setLinkedIdentity(needsLinkedReport());
+    setLinkedIdentity(needsLinkedReport() || isRevaluation());
   }
 
   function refreshDates() {
@@ -345,15 +353,18 @@
     similarWarning.hidden = true;
   }
 
-  function showSimilarWarning(task, exact = false) {
+  function showSimilarWarning(task, { exact = false, priorValuation = false, locked = false, message = "" } = {}) {
     pendingSimilarTask = exact ? null : task;
-    similarTitle.textContent = exact ? "This assignment already exists" : "A very similar assignment was just created";
-    similarDescription.textContent = exact
+    similarTitle.textContent = priorValuation ? "Previous valuation found"
+      : exact ? "This assignment already exists" : "A very similar assignment was just created";
+    similarDescription.textContent = priorValuation ? message : exact
       ? "Open the existing task instead of creating an exact duplicate."
       : "Review the existing task first. If this is genuinely separate work, you can still create the new assignment.";
     similarDetails.textContent = `${task.id} · ${task.customerName} · ${task.propertyBrief} · ${task.institutionName}, ${task.branch} · ${WorkflowUI.date(task.assignedDate)} · ${task.status}`;
     similarOpen.href = task.url;
-    similarProceed.hidden = exact;
+    similarLinkValuation.hidden = !priorValuation;
+    similarProceed.hidden = exact || locked;
+    similarProceed.textContent = priorValuation ? "Continue without linking" : "Create anyway";
     similarWarning.hidden = false;
     similarWarning.scrollIntoView({ behavior: "smooth", block: "center" });
   }
@@ -387,6 +398,7 @@
       customerName: customerName.value,
       propertyBrief: propertyBrief.value,
       reportKey,
+      valuationType: isRevaluation() && !linkedEstimation.value ? valuationType.value : "",
       linkedEstimationId: ["progress", "completion"].includes(reportType.value) ? linkedEstimation.value : "",
       linkedValuationId: isRevaluation() ? linkedEstimation.value : "",
       existingLoan: isExistingLoan(),
@@ -417,9 +429,11 @@
       window.location.replace(`/tasks/detail?id=${encodeURIComponent(task.id)}`);
     } catch (error) {
       if (error.code === "similar_task" && error.similarTask) {
-        showSimilarWarning(error.similarTask, false);
+        showSimilarWarning(error.similarTask);
       } else if (error.code === "duplicate" && error.existingTask) {
-        showSimilarWarning(error.existingTask, true);
+        showSimilarWarning(error.existingTask, { exact: true });
+      } else if (error.code === "revaluation_source_match" && error.details?.sourceTask) {
+        showSimilarWarning(error.details.sourceTask, { priorValuation: true, locked: error.details.locked, message: error.message });
       } else if (error.details?.sourceTask
           && ["estimation_recent", "revaluation_recent", "progress_recent", "estimation_locked"].includes(error.code)) {
         openApproval(error.details, { values, allowSimilarTaskId });
@@ -472,7 +486,6 @@
       if (!approval) throw new Error("This approval is unavailable or has already been used.");
       const previous = await TaskStore.loadTask(source);
       if (hasUnsavedChanges) return;
-      continuationId = approval.id;
       reportType.value = approval.kind;
       refreshReportType();
       if (approval.kind === "revaluation" || approval.kind === "progress") {
@@ -487,6 +500,7 @@
         propertyBrief.value = values.propertyBrief;
         hasUnsavedChanges = true;
       }
+      continuationId = approval.id;
       const saved = approval.assignment || {};
       if (saved.priority) document.getElementById("priority").value = saved.priority;
       if (saved.assignedDate) assignedDate.value = saved.assignedDate;
@@ -555,6 +569,8 @@
   // Form initialization, event handling, and submission.
   institutionType.addEventListener("change", refreshInstitutions);
   reportType.addEventListener("change", () => {
+    continuationId = null;
+    valuationType.value = "";
     selectLinkedEstimation(null);
     refreshReportType();
     refreshAssignmentExamples();
@@ -625,6 +641,15 @@
   form.addEventListener("change", () => { hasUnsavedChanges = true; hideSimilarWarning(); });
   similarProceed.addEventListener("click", () => {
     if (pendingSimilarTask?.id) createAssignment(pendingSimilarTask.id);
+  });
+  similarLinkValuation.addEventListener("click", () => {
+    const previous = pendingSimilarTask;
+    if (!previous) return;
+    linkedSearch.value = ["Completed", "Closed"].includes(previous.status) ? previous.id : previous.customerName;
+    linkedInstitution.value = previous.institutionCode;
+    linkedStatus.value = "";
+    linkedPeriod.value = "";
+    openLinkedPicker();
   });
   similarCancel.addEventListener("click", hideSimilarWarning);
   window.addEventListener("beforeunload", (event) => {

@@ -188,11 +188,19 @@ try:
     revaluation = workflow.create_task({**task_payload("revaluation", f"File-only revaluation {suffix}"),
                                         "linkedValuationId":original["id"]}, father)
     assert revaluation["revaluationManualEntry"]
-    copy = reports.get_draft(revaluation["id"], father)["payload"]
+    revaluation_draft = reports.get_draft(revaluation["id"], father)
+    copy = revaluation_draft["payload"]
     assert copy["values"] == {"institution.type": "Bank", "bank.name": "Canara Bank", "bank.branch": "Adoni"}
     assert copy["photos"] == [] and copy["map"] is None
     assert copy["preparationMethod"] == "offline" and copy["uploadType"] == "retrospective"
     assert reports.artifact_file(original["id"], revaluation["linkedValuationArtifactId"], father)["path"].is_file()
+    online = reports.save_draft(revaluation["id"], {
+        "reportKey": revaluation["reportKey"], "revision": revaluation_draft["revision"],
+        "payload": {**copy, "preparationMethod": "online", "values": {**copy["values"], "report.purpose": "Updated appraisal"}},
+    }, father)
+    assert online["payload"]["preparationMethod"] == "online"
+    assert online["payload"]["values"]["report.purpose"] == "Updated appraisal"
+    assert latest(revaluation)["linkedValuationArtifactId"] == revaluation["linkedValuationArtifactId"]
     switch_task = workflow.create_task(task_payload("estimation", f"Distinct format roundtrip {suffix}"), father)
     original_state = {"details":{"workMode":"online"},"components":[]}
     switched = reports.save_draft(switch_task["id"], {"reportKey":"estimation","revision":0,"payload":original_state}, father)

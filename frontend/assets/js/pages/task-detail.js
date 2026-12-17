@@ -307,14 +307,15 @@
     const card = element("revaluation-links");
     const list = element("revaluation-links-list");
     const title = element("revaluation-links-title");
-    card.hidden = !["valuation", "revaluation"].includes(task.reportGroup);
     if (task.reportGroup === "revaluation" && task.linkedValuationId) {
+      card.hidden = false;
       title.textContent = "Original valuation";
-      ValuxUI.paintRevaluations(list, task);
-    } else if (task.reportGroup === "valuation") {
-      title.textContent = `Re-Valuations (${(task.revaluations || []).length})`;
-      ValuxUI.paintRevaluations(list, task);
+    } else {
+      const count = (task.revaluations || []).length;
+      card.hidden = task.reportGroup !== "valuation" && (task.reportGroup !== "revaluation" || count === 0);
+      title.textContent = `Re-Valuations (${count})`;
     }
+    if (!card.hidden) ValuxUI.paintRevaluations(list, task);
   }
 
   async function loadApprovals(append = false) {
